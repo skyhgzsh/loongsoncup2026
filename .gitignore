@@ -20,3 +20,4 @@ thinpad_top.sim/sim_1/behav/xsim/
 *.log
 *.dcp
 /.lint/
+.envrc
