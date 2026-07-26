@@ -38,7 +38,7 @@ CONFIG_FILE := $(BUILD_DIR)/.config_$(ON_FPGA)_$(CACHE_MODE)
 
 .PHONY: all uncache install install-uncache clean checkdirs show-utest
 
-all: $(TARGET) $(BUILD_DIR)/kernel.bin $(BUILD_DIR)/kernel.s $(BUILD_DIR)/axi_ram.mif show-utest
+all: $(TARGET) $(BUILD_DIR)/kernel.bin $(BUILD_DIR)/kernel.dis $(BUILD_DIR)/axi_ram.mif $(BUILD_DIR)/test.bin show-utest
 
 uncache:
 	$(MAKE) CACHE_MODE=uncache all
@@ -70,11 +70,14 @@ $(OBJDIR):
 $(BUILD_DIR)/kernel.bin: $(TARGET)
 	@$(OBJCOPY) -j .text -j .rodata -j .got -O binary $< $@
 
-$(BUILD_DIR)/kernel.s: $(TARGET)
+$(BUILD_DIR)/kernel.dis: $(TARGET)
 	$(OBJDUMP) -d -S -l $< > $@
 
 $(BUILD_DIR)/axi_ram.mif: $(BUILD_DIR)/kernel.bin $(MIF_CONVERTER)
 	$(PYTHON) $(MIF_CONVERTER) $< $@
+
+$(BUILD_DIR)/test.bin: $(BUILD_DIR)/kernel.bin
+	$(PYTHON) merge_test.py --kernel-bin $< --cwd $(CURDIR) -o $@
 
 show-utest: $(TARGET)
 	@$(OBJDUMP) -D $< | grep "^[0-9a-f]\{8\} <UTEST_" | grep -n --color=auto 'UTEST_'

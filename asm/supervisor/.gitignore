@@ -1,12 +1,8 @@
+# -- build outputs --------------------------------------------
 /build/
+/kernel/build/
 
-/kernel/.config_*
-/kernel/obj/
-/kernel/axi_ram.mif
-/kernel/kernel.bin
-/kernel/kernel.elf
-/kernel/kernel.s
-
+# -- utility generated data -----------------------------------
 /utility/crypto/crypto.bin
 /utility/crypto/crypto_legacy.bin
 /utility/crypto/crypto.mif
