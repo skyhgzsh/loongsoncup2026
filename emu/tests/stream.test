@@ -1,0 +1,5 @@
+bin = ../asm/supervisor/kernel/build/test.bin
+uart_in = ../asm/supervisor/kernel/test/stream/uart_in.bin
+max_cycles = 10000000
+check_bin = ../asm/supervisor/kernel/test/stream/expected.bin
+check_addr = 0x1c400000

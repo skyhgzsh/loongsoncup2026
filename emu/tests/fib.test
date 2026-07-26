@@ -1,0 +1,5 @@
+bin = ../asm/supervisor/kernel/build/fib.bin
+uart_in = 
+max_cycles = 1000000
+check_bin = ../asm/supervisor/kernel/test/fib/expected.bin
+check_addr = 0x1c400000

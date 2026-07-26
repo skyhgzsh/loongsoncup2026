@@ -36,9 +36,9 @@ ifeq ($(CACHE_MODE), uncache)
 endif
 CONFIG_FILE := $(BUILD_DIR)/.config_$(ON_FPGA)_$(CACHE_MODE)
 
-.PHONY: all uncache install install-uncache clean checkdirs show-utest
+.PHONY: all uncache install install-uncache clean checkdirs show-utest test
 
-all: $(TARGET) $(BUILD_DIR)/kernel.bin $(BUILD_DIR)/kernel.dis $(BUILD_DIR)/axi_ram.mif $(BUILD_DIR)/test.bin show-utest
+all: $(TARGET) $(BUILD_DIR)/kernel.bin $(BUILD_DIR)/kernel.dis $(BUILD_DIR)/axi_ram.mif show-utest test
 
 uncache:
 	$(MAKE) CACHE_MODE=uncache all
@@ -79,6 +79,9 @@ $(BUILD_DIR)/axi_ram.mif: $(BUILD_DIR)/kernel.bin $(MIF_CONVERTER)
 $(BUILD_DIR)/test.bin: $(BUILD_DIR)/kernel.bin
 	$(PYTHON) merge_test.py --kernel-bin $< --cwd $(CURDIR) -o $@
 
+.PHONY: test
+test: $(BUILD_DIR)/test.bin
+
 show-utest: $(TARGET)
 	@$(OBJDUMP) -D $< | grep "^[0-9a-f]\{8\} <UTEST_" | grep -n --color=auto 'UTEST_'
 
@@ -86,3 +89,16 @@ clean:
 	-$(RM) -r $(BUILD_DIR)
 
 -include $(DEP)
+
+# ---- fibonacci test binary ---------------------------------
+.PHONY: fib
+fib: $(BUILD_DIR)/fib.bin $(BUILD_DIR)/fib.dis
+
+$(BUILD_DIR)/fib.elf: test/fib/fib.S | $(BUILD_DIR)
+	$(CC) $(ASFLAG) -Ttext 0x1c300000 -o $@ $<
+
+$(BUILD_DIR)/fib.bin: $(BUILD_DIR)/fib.elf
+	$(OBJCOPY) -j .text -O binary $< $@
+
+$(BUILD_DIR)/fib.dis: $(BUILD_DIR)/fib.elf
+	$(OBJDUMP) -d -S -l $< > $@
