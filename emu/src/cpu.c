@@ -3,22 +3,20 @@
 #include "mem.h"
 #include <stdio.h>
 
-CPU cpu;
-
 static uint32_t sext(uint32_t val, int bits) {
   uint32_t m = 1u << (bits - 1);
   return (val ^ m) - m;
 }
 
-Commit cpu_commit(const CPU *cpu) {
-  Commit c = {0};
-  uint32_t insn = mem_exec(cpu, cpu->pc);
+Step cpu_step(const Core *core, const Mem *mem) {
+  Step s = {0};
+  uint32_t insn = mem_exec(mem, core->PC);
   uint32_t op = (insn >> 26) & 0x3F;
   uint32_t sb = (insn >> 22) & 0x0F;
   uint32_t rj = (insn >> 5) & 0x1F;
   uint32_t rd = (insn >> 0) & 0x1F;
   uint32_t rk = (insn >> 10) & 0x1F;
-  uint32_t v_rj = cpu->gr[rj], v_rd = cpu->gr[rd], v_rk = cpu->gr[rk];
+  uint32_t v_rj = core->gr[rj], v_rd = core->gr[rd], v_rk = core->gr[rk];
   int32_t si12 = sext((insn >> 10) & 0xFFF, 12);
   uint32_t ui12 = (insn >> 10) & 0xFFF;
   uint32_t ui5 = (insn >> 10) & 0x1F;
@@ -28,10 +26,10 @@ Commit cpu_commit(const CPU *cpu) {
   uint32_t offs26_hi = (insn >> 0) & 0x3FF;
   int32_t offs26 = sext((offs26_hi << 16) | offs26_lo, 26) << 2;
 
-  c.cntr = cpu->cntr;
-  c.pc = cpu->pc;
-  c.inst = insn;
-  c.npc = cpu->pc + 4;
+  s.commit.cntr = core->cntr;
+  s.commit.PC = core->PC;
+  s.commit.inst = insn;
+  s.commit.NPC = core->PC + 4;
 
   switch (op) {
   case 0x00:
@@ -39,306 +37,303 @@ Commit cpu_commit(const CPU *cpu) {
     case 0x0: {
       uint32_t f7 = (insn >> 15) & 0x7F, r = 0;
       switch (f7) {
-      case 0x00: // CPUCFG: rk == 0x1B, returns 0
+      case 0x00:
         if (rk == 0x1B) {
-          c.rd = rd;
-          c.data = 0;
-          c.is_alu = 1;
-          return c;
+          s.commit.rd = rd;
+          s.commit.data = 0;
+          s.cls.is_alu = 1;
+          return s;
         }
-        return c;
+        return s;
       case 0x20:
         r = v_rj + v_rk;
-        c.is_alu = 1;
-        break; // ADD.W
+        s.cls.is_alu = 1;
+        break;
       case 0x22:
         r = v_rj - v_rk;
-        c.is_alu = 1;
-        break; // SUB.W
+        s.cls.is_alu = 1;
+        break;
       case 0x24:
         r = ((int32_t)v_rj < (int32_t)v_rk) ? 1 : 0;
-        c.is_alu = 1;
-        break; // SLT
+        s.cls.is_alu = 1;
+        break;
       case 0x25:
         r = (v_rj < v_rk) ? 1 : 0;
-        c.is_alu = 1;
-        break; // SLTU
+        s.cls.is_alu = 1;
+        break;
       case 0x28:
         r = ~(v_rj | v_rk);
-        c.is_alu = 1;
-        break; // NOR
+        s.cls.is_alu = 1;
+        break;
       case 0x29:
         r = v_rj & v_rk;
-        c.is_alu = 1;
-        break; // AND
+        s.cls.is_alu = 1;
+        break;
       case 0x2A:
         r = v_rj | v_rk;
-        c.is_alu = 1;
-        break; // OR
+        s.cls.is_alu = 1;
+        break;
       case 0x2B:
         r = v_rj ^ v_rk;
-        c.is_alu = 1;
-        break; // XOR
+        s.cls.is_alu = 1;
+        break;
       case 0x2E:
         r = v_rj << (v_rk & 0x1F);
-        c.is_alu = 1;
-        break; // SLL.W
+        s.cls.is_alu = 1;
+        break;
       case 0x2F:
         r = v_rj >> (v_rk & 0x1F);
-        c.is_alu = 1;
-        break; // SRL.W
+        s.cls.is_alu = 1;
+        break;
       case 0x30:
         r = (int32_t)v_rj >> (v_rk & 0x1F);
-        c.is_alu = 1;
-        break; // SRA.W
+        s.cls.is_alu = 1;
+        break;
       case 0x38:
         r = (int32_t)v_rj * (int32_t)v_rk;
-        c.is_mul = 1;
-        break; // MUL.W
+        s.cls.is_mul = 1;
+        break;
       case 0x39:
         r = (uint32_t)(((int64_t)(int32_t)v_rj * (int64_t)(int32_t)v_rk) >> 32);
-        c.is_mul = 1;
-        break; // MULH.W
+        s.cls.is_mul = 1;
+        break;
       case 0x3A:
         r = (uint32_t)(((uint64_t)v_rj * (uint64_t)v_rk) >> 32);
-        c.is_mul = 1;
-        break; // MULH.WU
+        s.cls.is_mul = 1;
+        break;
       case 0x40:
         r = v_rk ? (int32_t)v_rj / (int32_t)v_rk : 0;
-        c.is_alu = 1;
-        break; // DIV.W
+        s.cls.is_alu = 1;
+        break;
       case 0x41:
         r = v_rk ? (int32_t)v_rj % (int32_t)v_rk : 0;
-        c.is_alu = 1;
-        break; // MOD.W
+        s.cls.is_alu = 1;
+        break;
       case 0x42:
         r = v_rk ? v_rj / v_rk : 0;
-        c.is_alu = 1;
-        break; // DIV.WU
+        s.cls.is_alu = 1;
+        break;
       case 0x43:
         r = v_rk ? v_rj % v_rk : 0;
-        c.is_alu = 1;
-        break; // MOD.WU
+        s.cls.is_alu = 1;
+        break;
       default:
-        return c;
+        return s;
       }
-      c.rd = rd;
-      c.data = r;
+      s.commit.rd = rd;
+      s.commit.data = r;
       break;
     }
-    case 0x1: { // shift-immediate
+    case 0x1: {
       uint32_t f7 = (insn >> 15) & 0x7F, r = 0;
       if (f7 == 0x01)
-        r = v_rj << ui5; // SLLI.W
+        r = v_rj << ui5;
       else if (f7 == 0x09)
-        r = v_rj >> ui5; // SRLI.W
+        r = v_rj >> ui5;
       else if (f7 == 0x11)
-        r = (int32_t)v_rj >> ui5; // SRAI.W
-      c.rd = rd;
-      c.data = r;
-      c.is_alu = 1;
+        r = (int32_t)v_rj >> ui5;
+      s.commit.rd = rd;
+      s.commit.data = r;
+      s.cls.is_alu = 1;
       break;
     }
     case 0x8:
-      c.rd = rd;
-      c.data = ((int32_t)v_rj < si12) ? 1 : 0;
-      c.is_alu = 1;
-      break; // SLTI
+      s.commit.rd = rd;
+      s.commit.data = ((int32_t)v_rj < si12) ? 1 : 0;
+      s.cls.is_alu = 1;
+      break;
     case 0x9:
-      c.rd = rd;
-      c.data = (v_rj < (uint32_t)si12) ? 1 : 0;
-      c.is_alu = 1;
-      break; // SLTUI
+      s.commit.rd = rd;
+      s.commit.data = (v_rj < (uint32_t)si12) ? 1 : 0;
+      s.cls.is_alu = 1;
+      break;
     case 0xA:
-      c.rd = rd;
-      c.data = v_rj + si12;
-      c.is_alu = 1;
-      break; // ADDI.W
+      s.commit.rd = rd;
+      s.commit.data = v_rj + si12;
+      s.cls.is_alu = 1;
+      break;
     case 0xD:
-      c.rd = rd;
-      c.data = v_rj & ui12;
-      c.is_alu = 1;
-      break; // ANDI
+      s.commit.rd = rd;
+      s.commit.data = v_rj & ui12;
+      s.cls.is_alu = 1;
+      break;
     case 0xE:
-      c.rd = rd;
-      c.data = v_rj | ui12;
-      c.is_alu = 1;
-      break; // ORI
+      s.commit.rd = rd;
+      s.commit.data = v_rj | ui12;
+      s.cls.is_alu = 1;
+      break;
     case 0xF:
-      c.rd = rd;
-      c.data = v_rj ^ ui12;
-      c.is_alu = 1;
-      break; // XORI
+      s.commit.rd = rd;
+      s.commit.data = v_rj ^ ui12;
+      s.cls.is_alu = 1;
+      break;
     }
     break;
-
   case 0x05:
-    c.rd = rd;
-    c.data = hi20 << 12;
-    c.is_alu = 1;
-    break; // LU12I.W
+    s.commit.rd = rd;
+    s.commit.data = hi20 << 12;
+    s.cls.is_alu = 1;
+    break;
   case 0x07:
-    c.rd = rd;
-    c.data = cpu->pc + (hi20 << 12);
-    c.is_alu = 1;
-    break; // PCADDU12I
-
-  case 0x0A: { // load/store
+    s.commit.rd = rd;
+    s.commit.data = core->PC + (hi20 << 12);
+    s.cls.is_alu = 1;
+    break;
+  case 0x0A: {
     uint32_t addr = v_rj + si12;
-    c.addr = addr;
+    s.commit.addr = addr;
     switch (sb) {
     case 0x0:
-      c.strb = 0x1;
-      c.sign = 1;
-      c.data = mem_load(cpu, addr, 0x1, 1);
-      c.rd = rd;
-      c.is_load = 1;
-      break; // LD.B
+      s.commit.strb = 0x1;
+      s.commit.sign = 1;
+      s.commit.data = mem_load(mem, addr, 0x1, 1);
+      s.commit.rd = rd;
+      s.cls.is_load = 1;
+      break;
     case 0x1:
-      c.strb = 0x3;
-      c.sign = 1;
-      c.data = mem_load(cpu, addr, 0x3, 1);
-      c.rd = rd;
-      c.is_load = 1;
-      break; // LD.H
+      s.commit.strb = 0x3;
+      s.commit.sign = 1;
+      s.commit.data = mem_load(mem, addr, 0x3, 1);
+      s.commit.rd = rd;
+      s.cls.is_load = 1;
+      break;
     case 0x2:
-      c.strb = 0xF;
-      c.data = mem_load(cpu, addr, 0xF, 0);
-      c.rd = rd;
-      c.is_load = 1;
-      break; // LD.W
+      s.commit.strb = 0xF;
+      s.commit.data = mem_load(mem, addr, 0xF, 0);
+      s.commit.rd = rd;
+      s.cls.is_load = 1;
+      break;
     case 0x4:
-      c.strb = 0x1;
-      c.wen = 1;
-      c.data = v_rd & 0xFF;
-      c.is_store = 1;
-      break; // ST.B
+      s.commit.strb = 0x1;
+      s.commit.wen = 1;
+      s.commit.data = v_rd & 0xFF;
+      s.cls.is_store = 1;
+      break;
     case 0x5:
-      c.strb = 0x3;
-      c.wen = 1;
-      c.data = v_rd & 0xFFFF;
-      c.is_store = 1;
-      break; // ST.H
+      s.commit.strb = 0x3;
+      s.commit.wen = 1;
+      s.commit.data = v_rd & 0xFFFF;
+      s.cls.is_store = 1;
+      break;
     case 0x6:
-      c.strb = 0xF;
-      c.wen = 1;
-      c.data = v_rd;
-      c.is_store = 1;
-      break; // ST.W
+      s.commit.strb = 0xF;
+      s.commit.wen = 1;
+      s.commit.data = v_rd;
+      s.cls.is_store = 1;
+      break;
     case 0x8:
-      c.strb = 0x1;
-      c.data = mem_load(cpu, addr, 0x1, 0);
-      c.rd = rd;
-      c.is_load = 1;
-      break; // LD.BU
+      s.commit.strb = 0x1;
+      s.commit.data = mem_load(mem, addr, 0x1, 0);
+      s.commit.rd = rd;
+      s.cls.is_load = 1;
+      break;
     case 0x9:
-      c.strb = 0x3;
-      c.data = mem_load(cpu, addr, 0x3, 0);
-      c.rd = rd;
-      c.is_load = 1;
-      break; // LD.HU
+      s.commit.strb = 0x3;
+      s.commit.data = mem_load(mem, addr, 0x3, 0);
+      s.commit.rd = rd;
+      s.cls.is_load = 1;
+      break;
     }
     break;
   }
-
   case 0x13:
-    c.rd = rd;
-    c.data = cpu->pc + 4;
-    c.npc = v_rj + offs16;
-    c.is_bj = 1;
-    break; // JIRL
+    s.commit.rd = rd;
+    s.commit.data = core->PC + 4;
+    s.commit.NPC = v_rj + offs16;
+    s.cls.is_bj = 1;
+    break;
   case 0x14:
-    c.npc = cpu->pc + offs26;
-    c.is_bj = 1;
-    break; // B
+    s.commit.NPC = core->PC + offs26;
+    s.cls.is_bj = 1;
+    break;
   case 0x15:
-    c.rd = 1;
-    c.data = cpu->pc + 4;
-    c.npc = cpu->pc + offs26;
-    c.is_bj = 1;
-    break; // BL
+    s.commit.rd = 1;
+    s.commit.data = core->PC + 4;
+    s.commit.NPC = core->PC + offs26;
+    s.cls.is_bj = 1;
+    break;
   case 0x16:
     if (v_rj == v_rd)
-      c.npc = cpu->pc + offs16;
-    c.is_bj = 1;
-    break; // BEQ
+      s.commit.NPC = core->PC + offs16;
+    s.cls.is_bj = 1;
+    break;
   case 0x17:
     if (v_rj != v_rd)
-      c.npc = cpu->pc + offs16;
-    c.is_bj = 1;
-    break; // BNE
+      s.commit.NPC = core->PC + offs16;
+    s.cls.is_bj = 1;
+    break;
   case 0x18:
     if ((int32_t)v_rj < (int32_t)v_rd)
-      c.npc = cpu->pc + offs16;
-    c.is_bj = 1;
-    break; // BLT
+      s.commit.NPC = core->PC + offs16;
+    s.cls.is_bj = 1;
+    break;
   case 0x19:
     if ((int32_t)v_rj >= (int32_t)v_rd)
-      c.npc = cpu->pc + offs16;
-    c.is_bj = 1;
-    break; // BGE
+      s.commit.NPC = core->PC + offs16;
+    s.cls.is_bj = 1;
+    break;
   case 0x1A:
     if (v_rj < v_rd)
-      c.npc = cpu->pc + offs16;
-    c.is_bj = 1;
-    break; // BLTU
+      s.commit.NPC = core->PC + offs16;
+    s.cls.is_bj = 1;
+    break;
   case 0x1B:
     if (v_rj >= v_rd)
-      c.npc = cpu->pc + offs16;
-    c.is_bj = 1;
-    break; // BGEU
+      s.commit.NPC = core->PC + offs16;
+    s.cls.is_bj = 1;
+    break;
   }
-
-  return c;
+  return s;
 }
 
-void cpu_apply(CPU *cpu, const Commit *c) {
-  cpu->cntr++;
-  cpu->pc = c->npc;
-  if (c->rd)
-    cpu->gr[c->rd] = c->data;
-  cpu->gr[0] = 0;
+void cpu_apply(Core *core, Mem *mem, Perf *perf, Check *check, const Step *s) {
+  core->cntr++;
+  core->PC = s->commit.NPC;
+  if (s->commit.rd)
+    core->gr[s->commit.rd] = s->commit.data;
+  core->gr[0] = 0;
 
-  if (c->wen)
-    mem_write(cpu, c->addr, c->strb, c->data);
-  else if (c->addr)
-    mem_read(cpu, c->addr, c->strb);
-
-  // performance counters by instruction class
-  if (cpu->perf_en) {
-    cpu->perf++;
-    if (c->is_alu)
-      cpu->perf_alu++;
-    if (c->is_mul)
-      cpu->perf_mul++;
-    if (c->is_bj)
-      cpu->perf_bj++;
-    if (c->is_load)
-      cpu->perf_load++;
-    if (c->is_store)
-      cpu->perf_store++;
-  }
-
-  if (cpu->cntr >= cpu->max_cycles)
-    cpu->stage = TIMEOUT;
+  if (s->commit.wen)
+    mem_write(mem, perf, check, s->commit.addr, s->commit.strb, s->commit.data);
+  else if (s->commit.addr)
+    mem_read(mem, s->commit.addr, s->commit.strb);
 }
 
-void main_loop(CPU *cpu) {
-  while (cpu->stage == RUN) {
-    Commit c = cpu_commit(cpu);
-    cpu_apply(cpu, &c);
+void cpu_perf(Perf *perf, const Class *cls) {
+  if (perf->perf_en) {
+    perf->perf++;
+    if (cls->is_alu)
+      perf->perf_alu++;
+    if (cls->is_mul)
+      perf->perf_mul++;
+    if (cls->is_bj)
+      perf->perf_bj++;
+    if (cls->is_load)
+      perf->perf_load++;
+    if (cls->is_store)
+      perf->perf_store++;
   }
 }
 
-void check_mem(const CPU *cpu) {
-  if (!cpu->check_len) {
+void main_loop(Core *core, Mem *mem, Perf *perf, Check *check) {
+  while (check->stage == RUN) {
+    Step s = cpu_step(core, mem);
+    cpu_perf(perf, &s.cls);
+    cpu_apply(core, mem, perf, check, &s);
+    if (check->stage == RUN && core->cntr >= check->max_cycles)
+      check->stage = TIMEOUT;
+  }
+}
+
+void check_mem(const Mem *mem, const Check *check) {
+  if (!check->check_len) {
     printf("[check] no check data\n");
     return;
   }
-  size_t off = (size_t)(cpu->check_addr - SRAM_BASE);
-  for (size_t i = 0; i < cpu->check_len; i++) {
-    if (cpu->mem[off + i] != cpu->check_buf[i]) {
-      printf("[check] MISMATCH at 0x%08X\n", cpu->check_addr + (uint32_t)i);
+  size_t off = (size_t)(check->check_addr - SRAM_BASE);
+  for (size_t i = 0; i < check->check_len; i++) {
+    if (mem->mem[off + i] != check->check_buf[i]) {
+      printf("[check] MISMATCH at 0x%08X\n", check->check_addr + (uint32_t)i);
       return;
     }
   }

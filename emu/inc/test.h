@@ -11,5 +11,5 @@ extern char uart_path[256];
 extern char check_path[256];
 
 // -- test parameters ---------------------------------------
-void parse_test(const char *path, CPU *cpu);
+void parse_test(const char *path, Mem *mem, Check *check);
 #endif
