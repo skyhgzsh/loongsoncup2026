@@ -62,7 +62,7 @@ typedef struct {
   uint32_t inst;
   uint32_t NPC;
   uint32_t addr;
-  uint32_t strb;
+  uint32_t strb;  // access length: 1=byte, 2=halfword, 4=word
   uint32_t wen;
   uint32_t sign;
   uint32_t data;

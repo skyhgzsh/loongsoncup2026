@@ -30,6 +30,7 @@ Step cpu_step(const Core *core, const Mem *mem) {
   s.commit.PC = core->PC;
   s.commit.inst = insn;
   s.commit.NPC = core->PC + 4;
+  s.commit.strb = 0;
 
   switch (op) {
   case 0x00:
@@ -184,52 +185,58 @@ Step cpu_step(const Core *core, const Mem *mem) {
     s.commit.addr = addr;
     switch (sb) {
     case 0x0:
-      s.commit.strb = 0x1;
+      s.commit.strb = 1;
       s.commit.sign = 1;
-      s.commit.data = mem_load(mem, addr, 0x1, 1);
+      s.commit.data = mem_load(mem, addr, 1, 0);
       s.commit.rd = rd;
       s.cls.is_load = 1;
       break;
     case 0x1:
-      s.commit.strb = 0x3;
+      s.commit.strb = 2;
       s.commit.sign = 1;
-      s.commit.data = mem_load(mem, addr, 0x3, 1);
+      s.commit.data = mem_load(mem, addr, 2, 0);
       s.commit.rd = rd;
       s.cls.is_load = 1;
       break;
     case 0x2:
-      s.commit.strb = 0xF;
-      s.commit.data = mem_load(mem, addr, 0xF, 0);
+      s.commit.strb = 4;
+      s.commit.sign = 0;
+      s.commit.data = mem_load(mem, addr, 4, 0);
       s.commit.rd = rd;
       s.cls.is_load = 1;
       break;
     case 0x4:
-      s.commit.strb = 0x1;
+      s.commit.strb = 1;
+      s.commit.sign = 0;
       s.commit.wen = 1;
-      s.commit.data = v_rd & 0xFF;
+      s.commit.data = v_rd;
       s.cls.is_store = 1;
       break;
     case 0x5:
-      s.commit.strb = 0x3;
+      s.commit.strb = 2;
+      s.commit.sign = 0;
       s.commit.wen = 1;
-      s.commit.data = v_rd & 0xFFFF;
+      s.commit.data = v_rd;
       s.cls.is_store = 1;
       break;
     case 0x6:
-      s.commit.strb = 0xF;
+      s.commit.strb = 4;
+      s.commit.sign = 0;
       s.commit.wen = 1;
       s.commit.data = v_rd;
       s.cls.is_store = 1;
       break;
     case 0x8:
-      s.commit.strb = 0x1;
-      s.commit.data = mem_load(mem, addr, 0x1, 0);
+      s.commit.strb = 1;
+      s.commit.sign = 0;
+      s.commit.data = mem_load(mem, addr, 1, 0);
       s.commit.rd = rd;
       s.cls.is_load = 1;
       break;
     case 0x9:
-      s.commit.strb = 0x3;
-      s.commit.data = mem_load(mem, addr, 0x3, 0);
+      s.commit.strb = 2;
+      s.commit.sign = 0;
+      s.commit.data = mem_load(mem, addr, 2, 0);
       s.commit.rd = rd;
       s.cls.is_load = 1;
       break;
