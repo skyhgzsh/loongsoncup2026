@@ -24,6 +24,8 @@ thinpad_top.sim/sim_1/behav/xsim/
 *_netlist.*
 *_stub.*
 ipshared/
+fpga/
+clockInfo.txt
 
 # -- misc -----------------------------------------------------
 /.lint/

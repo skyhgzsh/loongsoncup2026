@@ -41,6 +41,6 @@ $(BUILD_DIR):
 clean:
 	$(MAKE) -C sample clean
 	$(MAKE) -C $(KERNEL_DIR) clean
-	$(MAKE) -C $(SUPERVISOR_DIR) -f build_all.sh --clean 2>/dev/null || true
+	cd $(SUPERVISOR_DIR) && ./build_all.sh --clean 2>/dev/null || true
 	rm -rf $(SUPERVISOR_DIR)/build
 	rm -rf $(BUILD_DIR)
