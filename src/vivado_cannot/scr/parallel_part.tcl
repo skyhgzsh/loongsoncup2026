@@ -24,6 +24,11 @@ if { $argc < 1 } {
     exit 1
 }
 
+# -- optimisation thresholds -------------------------------------
+set wns_eps 0.001
+set tns_eps 0.1
+set wns_max 0.2
+
 set TOP_NAME   [lindex $argv 0]
 set FREQ       [expr { ($argc >= 2) ? [lindex $argv 1] : 300 }]
 set TIMESTAMP  [clock format [clock seconds] -format "%Y%m%d_%H%M%S"]
@@ -39,7 +44,15 @@ set BIN_DIR    ${WORK_ROOT}/bin
 set SCRIPT_DIR [file dirname [file normalize [info script]]]
 set FREQ_HZ    [expr { int($FREQ * 1000000) }]
 set CLK_PERIOD [expr { 1000.0 / $FREQ }]
+set CLK_ORIG_PERIOD $CLK_PERIOD
+set CLK_PERIOD [expr { $CLK_PERIOD - $wns_max }]
 
+# generate overclock XDC for synth sub-jobs
+file mkdir $BUILD_DIR
+set OVERCLOCK_XDC [file join $BUILD_DIR overclock.xdc]
+set fx [open $OVERCLOCK_XDC w]
+puts $fx "create_clock -period $CLK_PERIOD -name clk \[get_ports clk\]"
+close $fx
 file mkdir $RTL_DIR
 file mkdir $RPT_DIR
 file mkdir $DCP_DIR
@@ -73,11 +86,6 @@ if { [file pathtype [info nameofexecutable]] ne "absolute" } {
     }
 }
 if { ![string is integer -strict $vivado_year] } { set vivado_year 2024 }
-
-# -- optimisation thresholds -------------------------------------
-set wns_eps 0.001
-set tns_eps 0.1
-set wns_max 0.2
 
 # -- logging ----------------------------------------------------
 set log_file [open [file join $WORK_ROOT flow.log] w]
@@ -389,6 +397,23 @@ lassign [collect_and_pick ROT $route_dirs $rot_prefix "route"] \
 
 open_checkpoint $best_rdcp
 emit_all_reports "rot"
+# Restore nominal clock for final fin_* reports
+set CLK_PERIOD $CLK_ORIG_PERIOD
+catch {remove_clock [get_clocks -quiet clk]}; create_clock -period $CLK_PERIOD -name clk [get_ports clk]
+report_timing_summary -delay_type min_max -report_unconstrained \
+    -check_timing_verbose -file [file join $RPT_DIR fin_timing_summary.rpt]
+report_timing -sort_by slack -max_paths 25 -delay_type max \
+    -path_type full_clock_expanded -file [file join $RPT_DIR fin_worst25.rpt]
+if { [catch { report_qor_assessment -file [file join $RPT_DIR fin_qor.rpt] }] } {}
+report_utilization -file [file join $RPT_DIR fin_utilization.rpt]
+if { [catch { report_clock_networks -file [file join $RPT_DIR fin_clock.rpt] }] } {}
+if { [catch { report_clock_interaction -file [file join $RPT_DIR fin_clock_interaction.rpt] }] } {}
+if { [catch { report_datasheet -file [file join $RPT_DIR fin_datasheet.rpt] }] } {}
+report_drc -file [file join $RPT_DIR fin_drc.rpt]
+if { [catch { report_methodology -file [file join $RPT_DIR fin_methodology.rpt] }] } {}
+if { [catch { report_design_analysis -timing -logic_level_distribution \
+    -file [file join $RPT_DIR fin_logic_levels.rpt] }] } {}
+LOG "  -> ${RPT_DIR}/fin_*.rpt (nominal clock)"
 if { [catch { report_qor_suggestions -file [file join $RPT_DIR rot_qor_suggestions.rpt] }] } {}
 if { [catch { report_design_analysis -timing -logic_level_distribution \
     -file [file join $RPT_DIR rot_logic_levels.rpt] }] } {}

@@ -2,14 +2,13 @@
 # Sourced by parallel_part.tcl
 
 proc write_synth_job {directive out_prefix} {
-    global rtl_read_block PART TOP_NAME FREQ_HZ CLK_PERIOD WNS_DIR \
+    global rtl_read_block PART TOP_NAME FREQ_HZ WNS_DIR DCP_DIR BUILD_DIR OVERCLOCK_XDC \
            opt_dirs wns_eps tns_eps wns_max BUILD_DIR
     set job_dir  [file join $BUILD_DIR syn]
     set job_tcl  [file join $job_dir "syn_${directive}.tcl"]
     set dcp      [file join $DCP_DIR syn $directive "${directive}.dcp"]
     set f [open $job_tcl w]
 
-    puts $f "set CLK_PERIOD $CLK_PERIOD"
     puts $f "set wns_eps $wns_eps; set tns_eps $tns_eps; set wns_max $wns_max"
 
     # -- get_wns ---------------------------------------------------
@@ -38,13 +37,13 @@ proc write_synth_job {directive out_prefix} {
     # -- synth design ----------------------------------------------
     puts $f "create_project -in_memory -part $PART"
     puts $f $rtl_read_block
+    puts $f "read_xdc [file join $BUILD_DIR overclock.xdc]"
     puts $f "set ok \[catch {synth_design -top $TOP_NAME -part $PART -directive $directive \\"
     puts $f "    -flatten_hierarchy full -global_retiming auto -fanout_limit 25 \\"
     puts $f "    -verilog_define \"FPGA=1\" -verilog_define \"FREQ=$FREQ_HZ\"} emsg\]"
     puts $f "if \{\$ok\} \{ set rf \[open \"[file join $WNS_DIR [file tail $out_prefix]_${directive}.wns]\" w\]"
     puts $f {    puts $rf "FAIL"; close $rf; exit 1 }
     puts $f "\}"
-    puts $f {create_clock -period $CLK_PERIOD -name clk [get_ports clk]}
 
     # -- initial snapshot ------------------------------------------
     puts $f {set best [get_wns]; set best_tns [get_tns]}

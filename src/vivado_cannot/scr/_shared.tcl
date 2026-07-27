@@ -32,20 +32,11 @@ proc pre_boost {} {
 }
 
 proc iter_until_done {phys_dirs} {
-    global wns_eps tns_eps wns_max CLK_PERIOD reroute JOBDIR OVERCLOCK
+    global wns_eps tns_eps wns_max reroute JOBDIR
     set tmpdir "$JOBDIR"
     file mkdir $tmpdir
     set bdcp "$tmpdir/_best.dcp"
     set precp "$tmpdir/_pre.dcp"
-
-    # over-constrain: tighten clock (only if OVERCLOCK=1) by wns_max to keep phys_opt active
-    if {$OVERCLOCK && $CLK_PERIOD ne ""} {
-        set ::real_clk $CLK_PERIOD
-        set CLK_PERIOD [expr {$CLK_PERIOD - $wns_max}]
-        if {$CLK_PERIOD < 0.1} { set CLK_PERIOD 0.1 }
-        catch {remove_clock [get_clocks -quiet clk]}; create_clock -period $CLK_PERIOD -name clk [get_ports clk]
-        L "over-constrain: clock $CLK_PERIOD ns (real = $::real_clk ns)"
-    }
 
     set best [get_wns]
     set best_tns [get_tns]
@@ -94,18 +85,6 @@ proc iter_until_done {phys_dirs} {
         } else {
             L "  -> no improvement, stop"; break
         }
-    }
-
-    # restore: reopen best checkpoint, remove over-constrained clock
-    if {[info exists ::real_clk]} {
-        close_design; open_checkpoint $bdcp
-        catch {remove_clock -name clk}
-        set CLK_PERIOD $::real_clk
-        create_clock -period $CLK_PERIOD -name clk [get_ports clk]
-        set best [get_wns]
-        L "clock restored to $::real_clk ns"
-    } else {
-        close_design; open_checkpoint $bdcp
     }
     return $best
 }
