@@ -333,7 +333,9 @@ module ISU (
         ISU_MEM_data.Commit.addr = Rsrc1_data + imm;
         ISU_MEM_data.Commit.len  = op[1] ? 4 : 1;
         ISU_MEM_data.Commit.wen  = op[2];
-        ISU_MEM_data.Commit.sign = 1;
+        // sign is meaningful for loads only; keep stores canonical so the
+        // architectural commit record matches the emulator.
+        ISU_MEM_data.Commit.sign = !op[2];
         ISU_MEM_data.Commit.data = Rsrc2_data;
 `endif
 
@@ -441,6 +443,12 @@ module ISU (
     logic   valid_EXT_ALU;
     GPR_W_t data_EXT_ALU;
 
+`ifdef SIMU
+    // The WBU event is the architectural completion point for ALU, MUL,
+    // RAM-read, and UART-read instructions.
+    Commit_t WBU_Commit;
+`endif
+
     always_comb begin
         cmp_MUL_URT   = MUL_ISU_valid;
         valid_MUL_URT = cmp_MUL_URT ? MUL_ISU_valid : URT_ISU_valid;
@@ -461,6 +469,9 @@ module ISU (
         WBU_valid = valid_EXT_ALU;
         WBU_rd    = data_EXT_ALU.rd;
         WBU_data  = data_EXT_ALU.data;
+`ifdef SIMU
+        WBU_Commit = data_EXT_ALU.Commit;
+`endif
 
         ISU_URT_ready = !rst && !cmp_EXT_ALU && !cmp_ALU_MUL && !cmp_MUL_URT;
         ISU_MUL_ready = !rst && !cmp_EXT_ALU && !cmp_ALU_MUL && cmp_MUL_URT;

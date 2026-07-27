@@ -56,11 +56,11 @@ package CFG;
 `ifdef FREQ
     localparam int CLK_FREQ = `FREQ;
 `else
-    localparam int CLK_FREQ = 125_000_000;
+    localparam int CLK_FREQ = 120_000_000;
 `endif
 
-    // SRAM empirically reaches ~60 MHz; conservatively set to 50 MHz
-    localparam int RAM_FREQ = 65_000_000;
+    // SRAM empirically reaches ~60 MHz;
+    localparam int RAM_FREQ = 60_000_000;
 
     //==========================================================================
     // Calculated

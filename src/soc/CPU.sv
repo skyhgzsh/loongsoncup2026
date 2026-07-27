@@ -28,7 +28,19 @@ module CPU (
 
     // UART pins
     output logic Tx,
-    input  logic Rx
+    input  logic Rx,
+`ifdef SIMU
+    output logic commit_valid_bse,
+    output Commit_t commit_bse,
+    output logic commit_valid_ext,
+    output Commit_t commit_ext,
+    output logic commit_valid_urt,
+    output Commit_t commit_urt,
+    output logic commit_valid_nul,
+    output Commit_t commit_nul,
+    output logic commit_valid_wbu,
+    output Commit_t commit_wbu
+`endif
 );
 
     //==========================================================================
@@ -359,5 +371,26 @@ module CPU (
         .URT_ISU_data (urt_isu_data),
         .ISU_URT_ready(isu_urt_ready)
     );
+
+`ifdef SIMU
+    // Separate completion wires keep the physical source visible to the
+    // checker. RAM/UART reads are reported only through WBU; BSE/EXT/URT
+    // therefore represent write handshakes here.
+    always_comb begin
+        commit_valid_bse = u_isu.shake_LSU && u_isu.FU_BSE &&
+                           u_isu.ISU_MEM_data.wen;
+        commit_bse       = u_isu.ISU_MEM_data.Commit;
+        commit_valid_ext = u_isu.shake_LSU && u_isu.FU_EXT &&
+                           u_isu.ISU_MEM_data.wen;
+        commit_ext       = u_isu.ISU_MEM_data.Commit;
+        commit_valid_urt = u_isu.shake_LSU && u_isu.FU_URT &&
+                           u_isu.ISU_MEM_data.wen;
+        commit_urt       = u_isu.ISU_MEM_data.Commit;
+        commit_valid_nul = u_isu.shake_NUL;
+        commit_nul       = u_isu.Commit;
+        commit_valid_wbu = u_isu.WBU_valid;
+        commit_wbu       = u_isu.WBU_Commit;
+    end
+`endif
 
 endmodule

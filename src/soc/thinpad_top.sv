@@ -1,3 +1,8 @@
+`ifdef SIMU
+`include "CFG.svh"
+import CFG::*;
+`endif
+
 module thinpad_top (
 
     // Clock and Reset
@@ -27,6 +32,19 @@ module thinpad_top (
 
     logic clk;
     logic rst;
+
+`ifdef SIMU
+    logic    commit_valid_bse;
+    Commit_t commit_bse;
+    logic    commit_valid_ext;
+    Commit_t commit_ext;
+    logic    commit_valid_urt;
+    Commit_t commit_urt;
+    logic    commit_valid_nul;
+    Commit_t commit_nul;
+    logic    commit_valid_wbu;
+    Commit_t commit_wbu;
+`endif
 
 `ifdef SIMU
 
@@ -103,6 +121,18 @@ module thinpad_top (
 
         .Tx(txd),
         .Rx(rxd)
+`ifdef SIMU
+        , .commit_valid_bse(commit_valid_bse)
+        , .commit_bse      (commit_bse)
+        , .commit_valid_ext(commit_valid_ext)
+        , .commit_ext      (commit_ext)
+        , .commit_valid_urt(commit_valid_urt)
+        , .commit_urt      (commit_urt)
+        , .commit_valid_nul(commit_valid_nul)
+        , .commit_nul      (commit_nul)
+        , .commit_valid_wbu(commit_valid_wbu)
+        , .commit_wbu      (commit_wbu)
+`endif
     );
 
 endmodule
