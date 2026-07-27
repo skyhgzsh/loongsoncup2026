@@ -1,0 +1,314 @@
+`timescale 1ns/1ps
+
+`include "CFG.svh"
+`include "BUS.svh"
+
+import CFG::*;
+import BUS::*;
+
+// Integration bench for the unmodified supervisor monitor.  It drives the
+// official five-byte UART script (G plus a UTEST_* entry address), waits for
+// the monitor's 0x06/0x07 timing tokens, and then checks the test result.
+module supervisor_tb;
+    logic clk = 1'b0;
+    logic rst = 1'b1;
+    logic Rx  = 1'b1;
+    logic Tx;
+
+    logic      bse_valid;
+    addr_sub_t bse_addr;
+    logic      bse_wen;
+    data_t     bse_wdata;
+    strb_t     bse_strb;
+    data_t     bse_rdata;
+
+    logic      ext_valid;
+    addr_sub_t ext_addr;
+    logic      ext_wen;
+    data_t     ext_wdata;
+    strb_t     ext_strb;
+    data_t     ext_rdata;
+
+    CPU dut (
+        .clk          (clk),
+        .rst          (rst),
+        .BSE_RAM_valid(bse_valid),
+        .BSE_RAM_addr (bse_addr),
+        .BSE_RAM_wen  (bse_wen),
+        .BSE_RAM_wdata(bse_wdata),
+        .BSE_RAM_strb (bse_strb),
+        .BSE_RAM_rdata(bse_rdata),
+        .EXT_RAM_valid(ext_valid),
+        .EXT_RAM_addr (ext_addr),
+        .EXT_RAM_wen  (ext_wen),
+        .EXT_RAM_wdata(ext_wdata),
+        .EXT_RAM_strb (ext_strb),
+        .EXT_RAM_rdata(ext_rdata),
+        .Tx           (Tx),
+        .Rx           (Rx)
+    );
+
+    sim_sram_model u_bse_mem (
+        .clk  (clk),
+        .valid(bse_valid),
+        .addr (bse_addr),
+        .wen  (bse_wen),
+        .wdata(bse_wdata),
+        .strb (bse_strb),
+        .rdata(bse_rdata)
+    );
+
+    sim_sram_model u_ext_mem (
+        .clk  (clk),
+        .valid(ext_valid),
+        .addr (ext_addr),
+        .wen  (ext_wen),
+        .wdata(ext_wdata),
+        .strb (ext_strb),
+        .rdata(ext_rdata)
+    );
+
+    always #5 clk = ~clk;
+
+    // Counter starts when reset is released.  The reported benchmark interval
+    // is the supervisor-defined span between the serial 0x06 and 0x07 tokens.
+    logic        count_active;
+    int unsigned elapsed_cycles;
+    logic        timer_started;
+    logic        timer_stopped;
+    int unsigned timer_start_cycle;
+    int unsigned timer_stop_cycle;
+
+    always @(posedge clk) begin
+        if (rst) begin
+            elapsed_cycles <= '0;
+        end
+        else if (count_active && !timer_stopped) begin
+            elapsed_cycles <= elapsed_cycles + 1;
+        end
+    end
+
+    // async.v sends one serial bit per clock under SIMU.  Sampling at the
+    // falling edge observes each bit after the transmitter state update.
+    logic       tx_frame;
+    logic [7:0] tx_byte;
+    int unsigned tx_bit;
+    int unsigned tx_byte_count;
+
+    always @(negedge clk) begin
+        if (rst) begin
+            tx_frame        <= 1'b0;
+            tx_byte         <= '0;
+            tx_bit          <= '0;
+            tx_byte_count   <= '0;
+            timer_started   <= 1'b0;
+            timer_stopped   <= 1'b0;
+            timer_start_cycle <= '0;
+            timer_stop_cycle  <= '0;
+        end
+        else if (!tx_frame) begin
+            if (!Tx) begin
+                tx_frame <= 1'b1;
+                tx_bit   <= '0;
+                tx_byte  <= '0;
+            end
+        end
+        else if (tx_bit < 8) begin
+            tx_byte[tx_bit] <= Tx;
+            tx_bit          <= tx_bit + 1;
+        end
+        else begin
+            if (Tx !== 1'b1) begin
+                $fatal(1, "UART TX frame has no stop bit");
+            end
+            tx_byte_count <= tx_byte_count + 1;
+            if (tx_byte == 8'h06) begin
+                timer_started     <= 1'b1;
+                timer_start_cycle <= elapsed_cycles;
+                $display("[SIM] supervisor TIMERSET at cycle %0d", elapsed_cycles);
+            end
+            if (tx_byte == 8'h07 && timer_started) begin
+                timer_stopped    <= 1'b1;
+                timer_stop_cycle <= elapsed_cycles;
+                $display("[SIM] supervisor TIMETOKEN at cycle %0d", elapsed_cycles);
+            end
+            tx_frame <= 1'b0;
+        end
+    end
+
+    task automatic send_rx_byte(input logic [7:0] value);
+        begin
+            // Preserve the one-byte UART receiver contract: do not send the
+            // next command byte until the shell has consumed the previous one.
+            while (dut.u_urt.rxd_data_ready !== 1'b0) @(posedge clk);
+            @(negedge clk);
+            Rx = 1'b0;
+            @(posedge clk);
+            for (int i = 0; i < 8; i = i + 1) begin
+                @(negedge clk);
+                Rx = value[i];
+                @(posedge clk);
+            end
+            @(negedge clk);
+            Rx = 1'b1;
+            @(posedge clk);
+            while (dut.u_urt.rxd_data_ready !== 1'b1) @(posedge clk);
+            while (dut.u_urt.rxd_data_ready !== 1'b0) @(posedge clk);
+        end
+    endtask
+
+    task automatic send_uart_script(input string path);
+        integer fd;
+        integer character;
+        begin
+            // Init enables Tx through the +3 control write immediately before
+            // entering WELCOME/SHELL.  Waiting here avoids relying on an
+            // implementation-specific FIFO reset behavior.
+            while (!dut.u_urt.tx_on_q) @(posedge clk);
+            repeat (64) @(posedge clk);
+
+            fd = $fopen(path, "rb");
+            if (fd == 0) begin
+                $fatal(1, "cannot open UART script %s", path);
+            end
+            while (1) begin
+                character = $fgetc(fd);
+                if (character == -1) begin
+                    break;
+                end
+                send_rx_byte(character[7:0]);
+            end
+            $fclose(fd);
+            $display("[SIM] injected supervisor UART script %s", path);
+        end
+    endtask
+
+    localparam int unsigned STREAM_SOURCE_WORD = 32'h0010_0000 / 4;
+    localparam int unsigned STREAM_WORDS       = 32'h0030_0000 / 4;
+    localparam int unsigned MATRIX_C_WORD      = 32'h0002_0000 / 4;
+    localparam int unsigned MATRIX_REF_WORD    = 32'h0003_0000 / 4;
+    localparam int unsigned MIXED_SOURCE_WORD  = 32'h0010_0000 / 4;
+    localparam int unsigned MIXED_DEST_WORD    = 32'h0011_0000 / 4;
+    localparam int unsigned MIXED_SIG_WORD     = 32'h0012_0000 / 4;
+    localparam int unsigned MIXED_REF_DEST_WORD = 32'h0001_0000 / 4;
+    localparam int unsigned MIXED_REF_SIG_WORD  = 32'h0002_0000 / 4;
+    localparam int unsigned CRYPTO_WORDS       = 32'h0020_0000 / 4;
+    localparam int unsigned CRYPTO_REF_WORD    = 32'h0020_0000 / 4;
+
+    task automatic check_stream();
+        for (int i = 0; i < STREAM_WORDS; i = i + 1) begin
+            if (u_ext_mem.mem[i] !== u_bse_mem.mem[STREAM_SOURCE_WORD + i]) begin
+                $fatal(1, "STREAM word[%0d] = %08x, expected %08x", i,
+                       u_ext_mem.mem[i], u_bse_mem.mem[STREAM_SOURCE_WORD + i]);
+            end
+        end
+        $display("[SIM] supervisor STREAM result passed (%0d words)", STREAM_WORDS);
+    endtask
+
+    task automatic check_matrix();
+        for (int i = 0; i < 16_384; i = i + 1) begin
+            if (u_ext_mem.mem[MATRIX_C_WORD + i] !== u_ext_mem.mem[MATRIX_REF_WORD + i]) begin
+                $fatal(1, "MATRIX C[%0d] = %08x, expected %08x", i,
+                       u_ext_mem.mem[MATRIX_C_WORD + i], u_ext_mem.mem[MATRIX_REF_WORD + i]);
+            end
+        end
+        $display("[SIM] supervisor MATRIX result passed (128 x 128 words)");
+    endtask
+
+    task automatic check_mixed();
+        for (int i = 0; i < 16_384; i = i + 1) begin
+            if (u_ext_mem.mem[MIXED_SOURCE_WORD + i] !== u_ext_mem.mem[i]) begin
+                $fatal(1, "MIXED source[%0d] = %08x, expected %08x", i,
+                       u_ext_mem.mem[MIXED_SOURCE_WORD + i], u_ext_mem.mem[i]);
+            end
+            if (u_ext_mem.mem[MIXED_DEST_WORD + i] !== u_ext_mem.mem[MIXED_REF_DEST_WORD + i]) begin
+                $fatal(1, "MIXED destination[%0d] = %08x, expected %08x", i,
+                       u_ext_mem.mem[MIXED_DEST_WORD + i], u_ext_mem.mem[MIXED_REF_DEST_WORD + i]);
+            end
+        end
+        for (int i = 0; i < 5; i = i + 1) begin
+            if (u_ext_mem.mem[MIXED_SIG_WORD + i] !== u_ext_mem.mem[MIXED_REF_SIG_WORD + i]) begin
+                $fatal(1, "MIXED signature[%0d] = %08x, expected %08x", i,
+                       u_ext_mem.mem[MIXED_SIG_WORD + i], u_ext_mem.mem[MIXED_REF_SIG_WORD + i]);
+            end
+        end
+        $display("[SIM] supervisor MIXED result passed");
+    endtask
+
+    task automatic check_crypto();
+        for (int i = 0; i < CRYPTO_WORDS; i = i + 1) begin
+            if (u_ext_mem.mem[i] !== u_bse_mem.mem[CRYPTO_REF_WORD + i]) begin
+                $fatal(1, "CRYPTO pad[%0d] = %08x, expected %08x", i,
+                       u_ext_mem.mem[i], u_bse_mem.mem[CRYPTO_REF_WORD + i]);
+            end
+        end
+        $display("[SIM] supervisor CryptoNight result passed (%0d words)", CRYPTO_WORDS);
+    endtask
+
+    string bse_mif;
+    string bse_ref_mif;
+    string ext_mif;
+    string uart_script;
+    int unsigned bse_ref_start;
+    int unsigned ext_mif_start;
+    int unsigned max_cycles = 10_000_000;
+
+    initial begin
+        count_active = 1'b0;
+        u_bse_mem.clear();
+        u_ext_mem.clear();
+
+        if (!$value$plusargs("BSE_MIF=%s", bse_mif)) begin
+            $fatal(1, "BSE_MIF is required for supervisor simulation");
+        end
+        if (!$value$plusargs("UART_SCRIPT=%s", uart_script)) begin
+            $fatal(1, "UART_SCRIPT is required for supervisor simulation");
+        end
+        u_bse_mem.load_memb(bse_mif);
+
+        if ($value$plusargs("BSE_REF_MIF=%s", bse_ref_mif)) begin
+            if (!$value$plusargs("BSE_REF_START=%h", bse_ref_start)) begin
+                bse_ref_start = '0;
+            end
+            u_bse_mem.load_memb_at(bse_ref_mif, bse_ref_start);
+        end
+        if ($value$plusargs("EXT_MIF=%s", ext_mif)) begin
+            if ($value$plusargs("EXT_MIF_START=%h", ext_mif_start)) begin
+                u_ext_mem.load_memb_at(ext_mif, ext_mif_start);
+            end
+            else begin
+                u_ext_mem.load_memb(ext_mif);
+            end
+        end
+        void'($value$plusargs("CYCLES=%d", max_cycles));
+
+        repeat (5) @(posedge clk);
+        @(negedge clk);
+        rst          = 1'b0;
+        count_active = 1'b1;
+
+        fork
+            begin : uart_driver
+                send_uart_script(uart_script);
+            end
+        join_none
+
+        while (!timer_stopped && elapsed_cycles <= max_cycles) begin
+            @(posedge clk);
+        end
+        if (!timer_stopped) begin
+            $fatal(1, "supervisor did not emit TIMETOKEN within %0d cycles", max_cycles);
+        end
+        disable uart_driver;
+
+        if ($test$plusargs("CHECK_STREAM")) check_stream();
+        if ($test$plusargs("CHECK_MATRIX")) check_matrix();
+        if ($test$plusargs("CHECK_MIXED"))  check_mixed();
+        if ($test$plusargs("CHECK_CRYPTO")) check_crypto();
+
+        $display("[SIM] supervisor interval: %0d cycles (reset-to-stop %0d cycles, %0d TX bytes)",
+                 timer_stop_cycle - timer_start_cycle, timer_stop_cycle, tx_byte_count);
+        $finish;
+    end
+
+endmodule
