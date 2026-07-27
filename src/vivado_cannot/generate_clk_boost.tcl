@@ -14,21 +14,23 @@ if {![string is double -strict $freq_mhz] || [expr {$freq_mhz <= 0.0}]} {
 }
 
 set repo_root [file normalize [file join [file dirname [info script]] .. ..]]
-set ip_dir [file join $repo_root src soc xilinx_ip clk_boost]
+set ip_root [file join $repo_root src soc xilinx_ip]
+set ip_dir  [file join $ip_root clk_boost]
 set part xc7a200tfbg676-2
 
 # This directory is dedicated to the generated clk_boost IP.
 file delete -force $ip_dir
-file mkdir $ip_dir
+file mkdir $ip_root
 
 create_project -in_memory -part $part
+
 create_ip \
     -name clk_wiz \
     -vendor xilinx.com \
     -library ip \
     -version 6.0 \
     -module_name clk_boost \
-    -dir $ip_dir
+    -dir $ip_root
 
 set_property -dict [list \
     CONFIG.PRIM_IN_FREQ {50.000} \
