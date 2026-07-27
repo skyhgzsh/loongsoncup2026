@@ -33,6 +33,11 @@ module thinpad_top (
     assign clk = clk_50M;
     assign rst = reset_btn;
 
+`elsif SIMULATION
+
+    assign clk = clk_50M;
+    assign rst = reset_btn;
+
 `else
 
     // Generate Soc Clock
