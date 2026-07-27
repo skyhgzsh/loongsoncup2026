@@ -21,6 +21,7 @@ thinpad_top.sim/sim_1/behav/xsim/
 *.vho
 *.hwh
 *.hdf
+*.xpr
 *_netlist.*
 *_stub.*
 ipshared/
