@@ -299,20 +299,7 @@ module ISU (
 
     logic FU_LSU;
 
-    logic [ADDR_SUB_H:0] addr_sub;
-
-    logic [ 10:0] Rsrc1_l;
-    logic [ 10:0] waddr_l;
-    logic         waddr_l_carry;
-    logic [21:11] Rsrc1_m;
-    logic [21:11] Rsrc1_m_a1;
-    logic [21:11] Rsrc1_m_s1;
-    logic         Rsrc1_m_all0;
-    logic         Rsrc1_m_all1;
-    logic [21:11] waddr_m;
-    logic [24:22] Rsrc1_h;
-    logic         Rsrc_ha1;
-    logic         Rsrc_hs1;
+    logic [ADDR_H:0] waddr;
 
     logic FU_BSE;
     logic FU_EXT;
@@ -328,30 +315,17 @@ module ISU (
         FU_LSU        = OP_dom_t'(op[4:3]) == DOM_LSU;
         ISU_MEM_valid = !rst && IFU_ISU_valid && GR_ready && FU_LSU;
 
-        {Rsrc1_h, Rsrc1_m, Rsrc1_l} = Rsrc1_data[ADDR_H:0];
-        {waddr_l_carry, waddr_l}    = Rsrc1_l + imm[10:0];
+        waddr = Rsrc1_data[ADDR_H:0] + imm[ADDR_H:0];
 
-        Rsrc1_m_a1 = Rsrc1_m + 1;
-        Rsrc1_m_s1 = Rsrc1_m - 1;
+        FU_BSE = !waddr[0] && !waddr[2];
+        FU_EXT = waddr[0];
+        FU_URT = waddr[2];
 
-        Rsrc1_m_all0 = ~|Rsrc1_m;
-        Rsrc1_m_all1 = &Rsrc1_m;
-
-        waddr_m = waddr_l_carry ? (imm[11] ? Rsrc1_m : Rsrc1_m_a1) : (imm[11] ? Rsrc1_m_s1 : Rsrc1_m);
-
-        addr_sub = {waddr_m, waddr_l};
-        Rsrc_ha1 = Rsrc1_m_all1 && !imm[11] && waddr_l_carry;
-        Rsrc_hs1 = Rsrc1_m_all0 && imm[11] && !waddr_l_carry;
-
-        FU_BSE = Rsrc1_h == 3'b111 || (Rsrc1_h == 3'b000 && !Rsrc_ha1) || (Rsrc1_h == 3'b001 && Rsrc_hs1);
-        FU_EXT = Rsrc1_h == 3'b010 || (Rsrc1_h == 3'b000 && Rsrc_ha1) || (Rsrc1_h == 3'b001 && !Rsrc_hs1);
-        FU_URT = Rsrc1_h == 3'b011 || Rsrc1_h[24:23] == 2'b10;
-
-        ISU_MEM_data.addr  = addr_sub[ADDR_SUB_H:ADDR_SUB_L];
+        ISU_MEM_data.addr  = waddr[ADDR_SUB_H:ADDR_SUB_L];
         ISU_MEM_data.extra = rd;
-        ISU_MEM_data.strb  = op[1] ? 4'b1111 : 4'b1 << addr_sub[1:0];
+        ISU_MEM_data.strb  = op[1] ? 4'b1111 : 4'b1 << waddr[1:0];
         ISU_MEM_data.sign  = 1;
-        ISU_MEM_data.wdata = Rsrc2_data << {addr_sub[1:0], 3'b0};
+        ISU_MEM_data.wdata = Rsrc2_data << {waddr[1:0], 3'b0};
         ISU_MEM_data.wen   = op[2];
 
 `ifdef SIMU
