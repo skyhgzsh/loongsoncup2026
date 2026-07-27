@@ -26,9 +26,6 @@ module CPU (
     output strb_t     EXT_RAM_strb,
     input  data_t     EXT_RAM_rdata,
 
-    // UART pins
-    output logic Tx,
-    input  logic Rx,
 `ifdef SIMU
     output logic commit_valid_bse,
     output Commit_t commit_bse,
@@ -39,8 +36,12 @@ module CPU (
     output logic commit_valid_nul,
     output Commit_t commit_nul,
     output logic commit_valid_wbu,
-    output Commit_t commit_wbu
+    output Commit_t commit_wbu,
 `endif
+
+    // UART pins
+    output logic Tx,
+    input  logic Rx
 );
 
     //==========================================================================
