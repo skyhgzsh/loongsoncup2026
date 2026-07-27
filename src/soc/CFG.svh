@@ -1,0 +1,144 @@
+`ifndef CFG_SVH
+`define CFG_SVH
+
+package CFG;
+
+    //==========================================================================
+    // Const
+    //==========================================================================
+
+    // ISA - Data Widths
+
+    localparam int BYTE_W = 8;
+    localparam int DATA_W = 32;
+
+    // ISA - Architecture
+
+    localparam int GPR_CNT = 32;
+
+    // ISA - Init
+
+    localparam logic [31:0] INIT_PC = 32'h1C000000;
+
+    // SOC - RAM
+
+    localparam logic [31:0] RAM_SIZE = 32'h00400000;
+    localparam int RAM_COUNT = 2;
+
+    localparam logic [31:0] BASE_RAM_START = 32'h1C000000;
+    localparam logic [31:0] EXT_RAM_START = 32'h1C400000;
+
+    // SOC - UART
+
+    // UART register offsets (16550-compatible subset):
+    //   +0 DATA (R/W), +1 DLH (W, DLAB=1), +2 FCR (W), +3 LCR (R/W), +4 MCR (W), +5 STATUS (R)
+    localparam logic [31:0] UART_BASE_ADDR = 32'h1F000000;
+    localparam logic [31:0] UART_DATA_OFFS = 32'h00000000;
+    localparam logic [31:0] UART_CTRL_OFFS = 32'h00000003;
+    localparam logic [31:0] UART_STAT_OFFS = 32'h00000005;
+
+    localparam int UART_BAUD = 115200;
+
+    //==========================================================================
+    // Configurable
+    //==========================================================================
+
+    // Architecture
+
+    localparam int INST_W = 29;
+
+    // Memory Map
+
+    localparam int ADDR_TOTAL_W = 25;
+
+    // MEM
+
+`ifdef FREQ
+    localparam int CLK_FREQ = `FREQ;
+`else
+    localparam int CLK_FREQ = 125_000_000;
+`endif
+
+    // SRAM empirically reaches ~60 MHz; conservatively set to 50 MHz
+    localparam int RAM_FREQ = 65_000_000;
+
+    //==========================================================================
+    // Calculated
+    //==========================================================================
+
+    // Widths & Types - Main
+
+    localparam int DATA_H = DATA_W - 1;
+    localparam int DATA_L = 0;
+    typedef logic [DATA_H:DATA_L] data_t;
+
+    localparam int INST_H = INST_W - 1;
+    localparam int INST_L = 0;
+    typedef logic [INST_H:INST_L] inst_t;
+
+    localparam int GPR_W = $clog2(GPR_CNT);
+    localparam int GPR_H = GPR_W - 1;
+    localparam int GPR_L = 0;
+    typedef logic [GPR_H:GPR_L] gpr_t;
+
+    // Widths & Types - Address & PC
+
+    localparam int STRB_W = DATA_W / BYTE_W;
+    localparam int STRB_H = STRB_W - 1;
+    localparam int STRB_L = 0;
+    typedef logic [STRB_H:STRB_L] strb_t;
+
+    localparam int ADDR_H = ADDR_TOTAL_W - 1;
+    localparam int ADDR_L = $clog2(STRB_W);
+    typedef logic [ADDR_H:ADDR_L] addr_t;
+
+    localparam int ADDR_SUB_W = $clog2(RAM_SIZE / $unsigned(STRB_W));
+    localparam int ADDR_SUB_L = ADDR_L;
+    localparam int ADDR_SUB_H = ADDR_SUB_L + ADDR_SUB_W - 1;
+    typedef logic [ADDR_SUB_H:ADDR_SUB_L] addr_sub_t;
+
+    localparam int ADDR_DOM_H = ADDR_H;
+    localparam int ADDR_DOM_L = ADDR_SUB_H + 1;
+    typedef logic [ADDR_DOM_H:ADDR_DOM_L] addr_dom_t;
+
+    // PC_t covers only BaseRAM + ExtRAM region; cannot represent jumps to UART or other MMIO.
+    // Top 9 bits are fixed by pc_ext to 8'h1C, 1'b0
+    localparam int PC_H = ADDR_SUB_H + $clog2(RAM_COUNT);  // 2 RAMs
+    localparam int PC_L = ADDR_L;
+    typedef logic [PC_H:PC_L] PC_t;
+
+    function automatic logic [31:0] pc_ext(PC_t pc);
+        // Expand compressed PC_t (21 bits, [22:2]) to 32-bit address. Hard-wired to 0x1C000000 region; bit[23] is always 0.
+        return {8'h1C, 1'b0, pc, 2'b0};
+    endfunction
+
+    // Memory Map Ranges
+
+    localparam addr_dom_t BAS_DOM = BASE_RAM_START[ADDR_DOM_H:ADDR_DOM_L];
+    localparam addr_dom_t EXT_DOM = EXT_RAM_START[ADDR_DOM_H:ADDR_DOM_L];
+    localparam addr_dom_t URT_DOM = UART_BASE_ADDR[ADDR_DOM_H:ADDR_DOM_L];
+
+    //==========================================================================
+    // Debug
+    //==========================================================================
+
+`ifdef SIMU
+    typedef struct packed {
+        // basic
+        logic [31:0] cntr;  // PCU, ICU, BJU
+        logic [31:0] PC;    // PCU, ICU, BJU
+        logic [31:0] inst;  // ICU
+        // exec
+        logic [31:0] NPC;   // ICU, BJU
+        logic [31:0] addr;  // LSU
+        logic [2:0]  len;   // LSU
+        logic        wen;   // LSU
+        logic        sign;  // LSU
+        logic [31:0] data;  // LSU, ALU, MUL, BSE, EXT, URT
+        logic [4:0]  rd;    // ISU
+    } Commit_t;
+`endif
+
+endpackage
+
+`endif  // CFG_SVH
