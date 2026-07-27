@@ -1,0 +1,5 @@
+bin = ../asm/supervisor/kernel/build/test.bin
+uart_in = ../asm/supervisor/kernel/test/crypto/uart_in.bin
+max_cycles = 50000000
+check_bin = ../asm/supervisor/kernel/test/crypto/expected.bin
+check_addr = 0x1c400000
