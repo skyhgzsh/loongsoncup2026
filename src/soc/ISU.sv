@@ -317,9 +317,9 @@ module ISU (
 
         waddr = Rsrc1_data[ADDR_H:0] + imm[ADDR_H:0];
 
-        FU_BSE = !waddr[0] && !waddr[2];
-        FU_EXT = waddr[0];
-        FU_URT = waddr[2];
+        FU_BSE = !waddr[22] && !waddr[24];
+        FU_EXT = waddr[22];
+        FU_URT = waddr[24];
 
         ISU_MEM_data.addr  = waddr[ADDR_SUB_H:ADDR_SUB_L];
         ISU_MEM_data.extra = rd;
