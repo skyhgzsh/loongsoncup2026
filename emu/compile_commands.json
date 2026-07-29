@@ -1,0 +1,70 @@
+[
+  {
+    "arguments": [
+      "/usr/bin/cc",
+      "-std=c11",
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-Iinc",
+      "-c",
+      "-o",
+      "build/cpu.o",
+      "src/cpu.c"
+    ],
+    "directory": "/nfs/home/hugezhi/personal/preT2026144300010292/emu",
+    "file": "/nfs/home/hugezhi/personal/preT2026144300010292/emu/src/cpu.c",
+    "output": "/nfs/home/hugezhi/personal/preT2026144300010292/emu/build/cpu.o"
+  },
+  {
+    "arguments": [
+      "/usr/bin/cc",
+      "-std=c11",
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-Iinc",
+      "-c",
+      "-o",
+      "build/main.o",
+      "src/main.c"
+    ],
+    "directory": "/nfs/home/hugezhi/personal/preT2026144300010292/emu",
+    "file": "/nfs/home/hugezhi/personal/preT2026144300010292/emu/src/main.c",
+    "output": "/nfs/home/hugezhi/personal/preT2026144300010292/emu/build/main.o"
+  },
+  {
+    "arguments": [
+      "/usr/bin/cc",
+      "-std=c11",
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-Iinc",
+      "-c",
+      "-o",
+      "build/mem.o",
+      "src/mem.c"
+    ],
+    "directory": "/nfs/home/hugezhi/personal/preT2026144300010292/emu",
+    "file": "/nfs/home/hugezhi/personal/preT2026144300010292/emu/src/mem.c",
+    "output": "/nfs/home/hugezhi/personal/preT2026144300010292/emu/build/mem.o"
+  },
+  {
+    "arguments": [
+      "/usr/bin/cc",
+      "-std=c11",
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-Iinc",
+      "-c",
+      "-o",
+      "build/test.o",
+      "src/test.c"
+    ],
+    "directory": "/nfs/home/hugezhi/personal/preT2026144300010292/emu",
+    "file": "/nfs/home/hugezhi/personal/preT2026144300010292/emu/src/test.c",
+    "output": "/nfs/home/hugezhi/personal/preT2026144300010292/emu/build/test.o"
+  }
+]
