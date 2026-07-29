@@ -36,7 +36,7 @@ ifeq ($(CACHE_MODE), uncache)
 endif
 CONFIG_FILE := $(BUILD_DIR)/.config_$(ON_FPGA)_$(CACHE_MODE)
 
-.PHONY: all uncache install install-uncache clean checkdirs show-utest test
+.PHONY: all uncache install install-uncache clean checkdirs show-utest test fib
 
 all: $(TARGET) $(BUILD_DIR)/kernel.bin $(BUILD_DIR)/kernel.dis $(BUILD_DIR)/axi_ram.mif show-utest test
 
