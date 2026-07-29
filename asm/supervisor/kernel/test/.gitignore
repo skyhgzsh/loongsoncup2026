@@ -1,0 +1,3 @@
+# test data is tracked — override parent *.bin / *.sig rules
+!*.bin
+!*.sig
