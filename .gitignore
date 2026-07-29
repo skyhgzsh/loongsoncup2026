@@ -1,14 +1,12 @@
+# -- build artifacts ------------------------------------------
 *.bin
-*.o
 *.elf
-ipshared/
-*_netlist.*
-*_stub.*
-*.dcp
-*.veo
-*.vho
-*.hwh
-*.hdf
+*.dis
+*.o
+*.d
+__pycache__/
+
+# -- Vivado project & IP --------------------------------------
 thinpad_top.tmp/
 thinpad_top.cache/
 thinpad_top.hw/
@@ -19,5 +17,18 @@ thinpad_top.sim/sim_1/behav/xsim/
 *.jou
 *.log
 *.dcp
+*.veo
+*.vho
+*.hwh
+*.hdf
+*.xpr
+*_netlist.*
+*_stub.*
+ipshared/
+fpga/
+clockInfo.txt
+
+# -- misc -----------------------------------------------------
 /.lint/
 .envrc
+/build/

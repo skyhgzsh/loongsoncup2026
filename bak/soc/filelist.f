@@ -1,0 +1,12 @@
+CFG.svh
+ISA.svh
+BUS.svh
+IFU.sv
+ISU.sv
+SKD.sv
+MUL.sv
+RAM.sv
+async.v
+URT.sv
+CPU.sv
+thinpad_top.sv
