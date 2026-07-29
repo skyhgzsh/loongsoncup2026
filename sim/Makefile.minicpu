@@ -1,0 +1,37 @@
+ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+RTL := $(ROOT)/src/soc/mini_cpu.sv
+TB := $(ROOT)/sim/tb_mini_cpu.sv
+TEST_S := $(ROOT)/sim/mini_cpu_test.S
+BUILD := $(ROOT)/sim/.mini_cpu_build
+ELF := $(BUILD)/mini_cpu_test.elf
+BIN := $(BUILD)/mini_cpu_test.bin
+HEX := $(BUILD)/mini_cpu_test.mem
+VTOP := $(BUILD)/Vtb_mini_cpu
+
+LA_GCC ?= loongarch32r-linux-gnusf-gcc
+LA_OBJCOPY ?= loongarch32r-linux-gnusf-objcopy
+VERILATOR ?= verilator
+
+.PHONY: run clean
+
+run: $(VTOP)
+	$(VTOP) +PROGRAM=$(HEX)
+
+$(VTOP): $(RTL) $(TB) $(HEX)
+	CCACHE_DISABLE=1 $(VERILATOR) --binary --timing --sv --top-module tb_mini_cpu \
+		-I$(ROOT)/src/soc $(RTL) $(TB) -Mdir $(BUILD)
+
+$(HEX): $(BIN)
+	python3 $(ROOT)/asm/supervisor/utility/bin_to_mem.py $< $@ --format hex
+
+$(BIN): $(ELF)
+	$(LA_OBJCOPY) -O binary $< $@
+
+$(ELF): $(TEST_S)
+	mkdir -p $(BUILD)
+	$(LA_GCC) -nostdlib -nostartfiles -nodefaultlibs -static \
+		-march=loongarch32r -mabi=ilp32s -Ttext=0x1c000000 \
+		-Wl,--no-relax -o $@ $<
+
+clean:
+	rm -rf $(BUILD)
