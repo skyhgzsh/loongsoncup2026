@@ -7,94 +7,67 @@ import CFG::*;
 module cpu_tb;
     logic clk = 1'b0;
     logic rst = 1'b1;
-    logic Rx  = 1'b1;
-    logic Tx;
+    logic rxd = 1'b1;
+    wire  txd;
 
-    logic      bse_valid;
-    addr_sub_t bse_addr;
-    logic      bse_wen;
-    data_t     bse_wdata;
-    strb_t     bse_strb;
-    data_t     bse_rdata;
+    tri  [31:0] base_ram_data;
+    wire [19:0] base_ram_addr;
+    wire [ 3:0] base_ram_be_n;
+    wire        base_ram_ce_n;
+    wire        base_ram_oe_n;
+    wire        base_ram_we_n;
 
-    logic      ext_valid;
-    addr_sub_t ext_addr;
-    logic      ext_wen;
-    data_t     ext_wdata;
-    strb_t     ext_strb;
-    data_t     ext_rdata;
+    tri  [31:0] ext_ram_data;
+    wire [19:0] ext_ram_addr;
+    wire [ 3:0] ext_ram_be_n;
+    wire        ext_ram_ce_n;
+    wire        ext_ram_oe_n;
+    wire        ext_ram_we_n;
+
+    wire [15:0] leds;
+    wire [ 7:0] dpy0;
+    wire [ 7:0] dpy1;
 
     CPU dut (
-        .clk          (clk),
-        .rst          (rst),
-        .BSE_RAM_valid(bse_valid),
-        .BSE_RAM_addr (bse_addr),
-        .BSE_RAM_wen  (bse_wen),
-        .BSE_RAM_wdata(bse_wdata),
-        .BSE_RAM_strb (bse_strb),
-        .BSE_RAM_rdata(bse_rdata),
-        .EXT_RAM_valid(ext_valid),
-        .EXT_RAM_addr (ext_addr),
-        .EXT_RAM_wen  (ext_wen),
-        .EXT_RAM_wdata(ext_wdata),
-        .EXT_RAM_strb (ext_strb),
-        .EXT_RAM_rdata(ext_rdata),
-        .Tx           (Tx),
-        .Rx           (Rx),
-        .commit_valid_bse(commit_valid_bse),
-        .commit_bse      (commit_bse),
-        .commit_valid_ext(commit_valid_ext),
-        .commit_ext      (commit_ext),
-        .commit_valid_urt(commit_valid_urt),
-        .commit_urt      (commit_urt),
-        .commit_valid_nul(commit_valid_nul),
-        .commit_nul      (commit_nul),
-        .commit_valid_wbu(commit_valid_wbu),
-        .commit_wbu      (commit_wbu)
+        .clk,
+        .rst,
+        .base_ram_data,
+        .base_ram_addr,
+        .base_ram_be_n,
+        .base_ram_ce_n,
+        .base_ram_oe_n,
+        .base_ram_we_n,
+        .ext_ram_data,
+        .ext_ram_addr,
+        .ext_ram_be_n,
+        .ext_ram_ce_n,
+        .ext_ram_oe_n,
+        .ext_ram_we_n,
+        .txd,
+        .rxd,
+        .leds,
+        .dpy0,
+        .dpy1
     );
 
-    logic     commit_valid_bse;
-    Commit_t  commit_bse;
-    logic     commit_valid_ext;
-    Commit_t  commit_ext;
-    logic     commit_valid_urt;
-    Commit_t  commit_urt;
-    logic     commit_valid_nul;
-    Commit_t  commit_nul;
-    logic     commit_valid_wbu;
-    Commit_t  commit_wbu;
-
-    string  commit_trace_path;
-    integer commit_trace_fd;
-
-    task automatic write_commit(input Commit_t commit);
-        if (commit_trace_fd != 0) begin
-            $fdisplay(commit_trace_fd,
-                "%0d %08x %08x %08x %08x %0d %0d %0d %08x %0d",
-                commit.cntr, commit.PC, commit.inst, commit.NPC,
-                commit.addr, commit.len, commit.wen, commit.sign,
-                commit.data, commit.rd);
-        end
-    endtask
-
-    sim_sram_model u_bse_mem (
-        .clk  (clk),
-        .valid(bse_valid),
-        .addr (bse_addr),
-        .wen  (bse_wen),
-        .wdata(bse_wdata),
-        .strb (bse_strb),
-        .rdata(bse_rdata)
+    sim_board_sram_model u_bse_mem (
+        .clk,
+        .data(base_ram_data),
+        .addr(base_ram_addr),
+        .be_n(base_ram_be_n),
+        .ce_n(base_ram_ce_n),
+        .oe_n(base_ram_oe_n),
+        .we_n(base_ram_we_n)
     );
 
-    sim_sram_model u_ext_mem (
-        .clk  (clk),
-        .valid(ext_valid),
-        .addr (ext_addr),
-        .wen  (ext_wen),
-        .wdata(ext_wdata),
-        .strb (ext_strb),
-        .rdata(ext_rdata)
+    sim_board_sram_model u_ext_mem (
+        .clk,
+        .data(ext_ram_data),
+        .addr(ext_ram_addr),
+        .be_n(ext_ram_be_n),
+        .ce_n(ext_ram_ce_n),
+        .oe_n(ext_ram_oe_n),
+        .we_n(ext_ram_we_n)
     );
 
     // Bare-metal benchmarks finish by writing this word to the otherwise
@@ -119,26 +92,16 @@ module cpu_tb;
         else if (measure_active && !test_done) begin
             elapsed_cycles <= elapsed_cycles + 1;
             if (!done_marker_seen) begin
-                if (ext_valid && ext_wen && ext_addr == DONE_RAM_ADDR &&
-                    ext_wdata == DONE_MAGIC && ext_strb == 4'b1111) begin
+                if (!ext_ram_ce_n && !ext_ram_we_n &&
+                    ext_ram_addr == DONE_RAM_ADDR &&
+                    ext_ram_data === DONE_MAGIC && ext_ram_be_n == 4'b0000) begin
                     done_marker_seen <= 1'b1;
                 end
             end
-            else if (!ext_valid) begin
+            else if (ext_ram_ce_n) begin
                 test_done   <= 1'b1;
                 done_cycles <= elapsed_cycles + 1;
             end
-        end
-    end
-
-    always @(posedge clk) begin
-        if (!rst && commit_trace_fd != 0) begin
-            // WBU is older than the instruction accepted in this edge.
-            if (commit_valid_wbu) write_commit(commit_wbu);
-            if (commit_valid_bse) write_commit(commit_bse);
-            if (commit_valid_ext) write_commit(commit_ext);
-            if (commit_valid_urt) write_commit(commit_urt);
-            if (commit_valid_nul) write_commit(commit_nul);
         end
     end
 
@@ -241,16 +204,8 @@ module cpu_tb;
     int unsigned measured_cycles;
 
     initial begin
-        commit_trace_fd = 0;
         u_bse_mem.clear();
         u_ext_mem.clear();
-
-        if ($value$plusargs("COMMIT_TRACE=%s", commit_trace_path)) begin
-            commit_trace_fd = $fopen(commit_trace_path, "w");
-            if (commit_trace_fd == 0) begin
-                $fatal(1, "cannot open commit trace %s", commit_trace_path);
-            end
-        end
 
         if ($value$plusargs("BSE_HEX=%s", bse_hex)) begin
             u_bse_mem.load_hex(bse_hex);
@@ -323,11 +278,11 @@ module cpu_tb;
                  measured_cycles);
         if ($test$plusargs("DEBUG_STATE")) begin
             $display("[SIM] IFU PC=%08x a0=%08x a1=%08x a2=%08x marker=%08x",
-                     pc_ext(dut.u_ifu.reg_IFU_PC.real_PC),
-                     dut.u_isu.reg_GPR[4], dut.u_isu.reg_GPR[5],
-                     dut.u_isu.reg_GPR[6], u_ext_mem.mem[DONE_RAM_ADDR]);
+                     pc_ext({dut.u_IFU.PCU_top, dut.u_IFU.PCU_tag,
+                             dut.u_IFU.PCU_idx, dut.u_IFU.PCU_off}),
+                     dut.u_ISU.reg_GPR[4], dut.u_ISU.reg_GPR[5],
+                     dut.u_ISU.reg_GPR[6], u_ext_mem.mem[DONE_RAM_ADDR]);
         end
-        if (commit_trace_fd != 0) $fclose(commit_trace_fd);
         $finish;
     end
 

@@ -23,6 +23,7 @@ if {![string is double -strict $freq_mhz] || [expr {$freq_mhz <= 0.0}]} {
     puts stderr "ERROR: FREQ_MHZ must be a positive number, got '$freq_mhz'"
     exit 2
 }
+set freq_hz [expr {int(round($freq_mhz * 1000000.0))}]
 
 set repo_root [file normalize [file join [file dirname [info script]] .. ..]]
 set timestamp [clock format [clock seconds] -format {%Y%m%d-%H%M%S}]
@@ -50,6 +51,7 @@ foreach rtl_file [glob -nocomplain \
 
 create_project -force $project_name $project_path -part $part
 add_files -scan_for_includes $rtl_files
+set_property verilog_define [list FREQ=$freq_hz] [current_fileset]
 
 # This is the only clock constraint for a submodule implementation.
 set xdc_path [file join $report_dir clock.xdc]

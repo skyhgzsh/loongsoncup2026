@@ -28,7 +28,7 @@ CCACHE_DIR ?= $(abspath $(BUILD_DIR)/ccache)
 WARN_FLAGS := -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSED -Wno-PINCONNECTEMPTY
 DEFINES := -DFREQ=$(FREQ)
 ifeq ($(SIMU),1)
-DEFINES += -DSIMU
+DEFINES += -DSIMU -DSIMULATION
 endif
 ifeq ($(TRACE),1)
 DEFINES += -DTRACE --trace --trace-structs
@@ -39,7 +39,7 @@ VFLAGS := --binary --timing --sv $(WARN_FLAGS) $(DEFINES) \
 	--top-module cpu_tb --Mdir $(OBJ_DIR)
 URT_VFLAGS := --binary --timing --sv $(WARN_FLAGS) $(DEFINES) \
 	-I$(RTL_DIR) -f $(RTL_DIR)/filelist.f \
-	--top-module urt_tb --Mdir $(URT_OBJ_DIR)
+	--top-module lsu_direct_tb --Mdir $(URT_OBJ_DIR)
 SUP_VFLAGS := --binary --timing --sv $(WARN_FLAGS) $(DEFINES) \
 	-I$(RTL_DIR) -f $(RTL_DIR)/filelist.f \
 	--top-module supervisor_tb --Mdir $(SUP_OBJ_DIR)
@@ -47,7 +47,7 @@ SUP_VFLAGS := --binary --timing --sv $(WARN_FLAGS) $(DEFINES) \
 TB_SRCS := tb_cpu.sv sram_model.sv
 RTL_SRCS := $(foreach f,$(shell sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$$/d' $(RTL_DIR)/filelist.f),$(RTL_DIR)/$(f))
 SIM_EXE := $(OBJ_DIR)/Vcpu_tb
-URT_EXE := $(URT_OBJ_DIR)/Vurt_tb
+URT_EXE := $(URT_OBJ_DIR)/Vlsu_direct_tb
 SUP_EXE := $(SUP_OBJ_DIR)/Vsupervisor_tb
 
 FIB_BIN := ../asm/supervisor/kernel/build/fib.bin
@@ -122,9 +122,9 @@ $(SIM_EXE): $(TB_SRCS) $(RTL_SRCS)
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)
 	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) $(VFLAGS) $(TB_SRCS)
 
-$(URT_EXE): tb_urt.sv $(RTL_SRCS)
+$(URT_EXE): tb_lsu_direct.sv $(RTL_SRCS)
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)
-	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) $(URT_VFLAGS) tb_urt.sv
+	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) $(URT_VFLAGS) tb_lsu_direct.sv
 
 $(SUP_EXE): tb_supervisor.sv sram_model.sv $(RTL_SRCS)
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)

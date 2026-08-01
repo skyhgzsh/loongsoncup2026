@@ -23,10 +23,14 @@ if {![string is double -strict $freq_mhz] || [expr {$freq_mhz <= 0.0}]} {
     puts stderr "ERROR: FREQ_MHZ must be a positive number, got '$freq_mhz'"
     exit 2
 }
+set freq_hz [expr {int(round($freq_mhz * 1000000.0))}]
 
 set repo_root [file normalize [file join [file dirname [info script]] .. ..]]
 set timestamp [clock format [clock seconds] -format {%Y%m%d-%H%M%S}]
 set report_dir [file normalize [file join $repo_root fpga "${timestamp}_${top_module}_Wrapper_${freq_mhz}"]]
+set build_path [file join $report_dir build]
+set build_src_root [file join $build_path src]
+set build_soc_path [file join $build_src_root soc]
 set project_path [file join $report_dir project]
 set project_name wrapper_impl
 set part xc7a200tfbg676-2
@@ -198,9 +202,9 @@ if {!$has_clk} {
 
 set wrapper_path [file join $report_dir "${wrapper_module}.sv"]
 set wrapper_file [open $wrapper_path w]
-puts $wrapper_file "`include \"[file join $repo_root src soc CFG.svh]\""
-puts $wrapper_file "`include \"[file join $repo_root src soc ISA.svh]\""
-puts $wrapper_file "`include \"[file join $repo_root src soc BUS.svh]\""
+puts $wrapper_file "`include \"CFG.svh\""
+puts $wrapper_file "`include \"ISA.svh\""
+puts $wrapper_file "`include \"BUS.svh\""
 puts $wrapper_file "import CFG::*;"
 puts $wrapper_file "import ISA::*;"
 puts $wrapper_file "import BUS::*;"
@@ -224,7 +228,7 @@ foreach port $registered_inputs {
     set type [dict get $port type]
     set name [dict get $port name]
     set suffix [dict get $port suffix]
-    puts $wrapper_file "$type __in_$name$suffix;"
+    puts $wrapper_file "$type __src_$name$suffix;"
 }
 foreach port $registered_outputs {
     set type [dict get $port type]
@@ -239,7 +243,7 @@ if {[llength $registered_inputs] > 0} {
     if {$has_rst} {
         puts $wrapper_file "    if (rst) begin"
         foreach port $registered_inputs {
-            puts $wrapper_file "        __in_[dict get $port name] <= '0;"
+            puts $wrapper_file "        __src_[dict get $port name] <= '0;"
         }
         puts $wrapper_file "    end else begin"
         set indent "        "
@@ -248,7 +252,7 @@ if {[llength $registered_inputs] > 0} {
     }
     foreach port $registered_inputs {
         set name [dict get $port name]
-        puts $wrapper_file "${indent}__in_$name <= $name;"
+        puts $wrapper_file "${indent}__src_$name <= $name;"
     }
     if {$has_rst} {
         puts $wrapper_file "    end"
@@ -288,7 +292,7 @@ foreach port $module_ports {
     if {$name eq "clk" || $name eq "rst"} {
         set connected $name
     } elseif {$direction eq "input"} {
-        set connected "__in_$name"
+        set connected "__src_$name"
     } else {
         set connected "__dut_$name"
     }
@@ -300,11 +304,32 @@ puts $wrapper_file ");"
 puts $wrapper_file "endmodule"
 close $wrapper_file
 
+# Freeze the RTL and generated wrapper before creating the Vivado project.
+# All synthesis inputs below come from this per-run build snapshot, so later
+# edits to src/soc cannot change an implementation already in progress.
+file mkdir $build_src_root
+file copy -force [file join $repo_root src soc] $build_src_root
+set build_wrapper_path [file join $build_soc_path "${wrapper_module}.sv"]
+file rename -force $wrapper_path $build_wrapper_path
+set wrapper_path $build_wrapper_path
+
+set rtl_files {}
+foreach rtl_file [glob -nocomplain \
+    [file join $build_soc_path *.sv] \
+    [file join $build_soc_path *.v]] {
+    set rtl_name [file tail $rtl_file]
+    if {$rtl_name ne "thinpad_top.sv" && $rtl_name ne "${wrapper_module}.sv"} {
+        lappend rtl_files $rtl_file
+    }
+}
+
 # Create the project with the object module and generated wrapper as the only
-# possible hierarchy.  The board-level thinpad_top is deliberately excluded.
+# possible hierarchy.  The board-level thinpad_top is deliberately excluded,
+# and every source path points into the immutable build snapshot above.
 create_project -force $project_name $project_path -part $part
 add_files -scan_for_includes $rtl_files
 add_files -scan_for_includes $wrapper_path
+set_property verilog_define [list FREQ=$freq_hz] [current_fileset]
 
 set xdc_path [file join $report_dir clock.xdc]
 set xdc_file [open $xdc_path w]
@@ -356,11 +381,51 @@ if {[catch {report_delay_calculation -output_ports -file $delay_report} delay_er
     report_timing -delay_type max -max_paths 100 -to [all_outputs] -file $delay_report
 }
 
+# Report the timing that matters for the wrapper itself: the paths ending at
+# the D pins of the output registers.  The generated __dut_* nets drive these
+# registers, so this excludes the output-buffer delay and captures the actual
+# DUT-to-wrapper-register timing.  Also emit one report per wrapper output
+# signal to make it easy to identify the worst output field.
+set wrapper_reg_pins {}
+set wrapper_reg_timing [file join $report_dir wrapper_register_timing.rpt]
+set wrapper_reg_file [open $wrapper_reg_timing w]
+puts $wrapper_reg_file "Wrapper output-register timing (D-pin endpoints)"
+puts $wrapper_reg_file "Generated from __dut_* signals; one worst path per output signal follows."
+puts $wrapper_reg_file ""
+close $wrapper_reg_file
+
+foreach port $registered_outputs {
+    set name [dict get $port name]
+    set d_pins [get_pins -hier -quiet "${name}_reg*/D"]
+    if {[llength $d_pins] == 0} {
+        puts "WARNING: No output-register D pins found for $name"
+        continue
+    }
+    foreach pin $d_pins {
+        lappend wrapper_reg_pins $pin
+    }
+    set signal_report [file join $report_dir "wrapper_register_${name}.rpt"]
+    report_timing -delay_type max -from [all_registers] \
+        -to $d_pins -max_paths 1 -nworst 1 -sort_by slack \
+        -file $signal_report
+}
+
+if {[llength $wrapper_reg_pins] > 0} {
+    report_timing -delay_type max -from [all_registers] \
+        -to $wrapper_reg_pins -max_paths [llength $wrapper_reg_pins] \
+        -nworst 1 -sort_by slack -file $wrapper_reg_timing
+} else {
+    set wrapper_reg_file [open $wrapper_reg_timing a]
+    puts $wrapper_reg_file "No wrapper output-register D pins were found."
+    close $wrapper_reg_file
+}
+
 puts "Generated wrapper: $wrapper_path"
 puts "Reports written to $report_dir"
 puts "  [file join $report_dir utilization.rpt]"
 puts "  [file join $report_dir timing_summary.rpt]"
 puts "  [file join $report_dir delay_calculation.rpt]"
+puts "  [file join $report_dir wrapper_register_timing.rpt]"
 
 close_project
 exit 0

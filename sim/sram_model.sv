@@ -55,3 +55,53 @@ module sim_sram_model #(
     endtask
 
 endmodule
+
+// Pin-level asynchronous SRAM model for the board-facing CPU interface.
+// Reads are combinational; writes are sampled while CE_N and WE_N are low.
+module sim_board_sram_model #(
+    parameter int WORDS = 1 << ADDR_SUB_W
+) (
+    input  logic        clk,
+    inout  wire  [31:0] data,
+    input  wire  [19:0] addr,
+    input  wire  [ 3:0] be_n,
+    input  wire         ce_n,
+    input  wire         oe_n,
+    input  wire         we_n
+);
+
+    data_t mem [0:WORDS-1];
+
+    assign data = !ce_n && !oe_n && we_n ? mem[addr] : 32'bz;
+
+    always_ff @(posedge clk) begin
+        if (!ce_n && !we_n) begin
+            if (!be_n[0]) mem[addr][7:0]   <= data[7:0];
+            if (!be_n[1]) mem[addr][15:8]  <= data[15:8];
+            if (!be_n[2]) mem[addr][23:16] <= data[23:16];
+            if (!be_n[3]) mem[addr][31:24] <= data[31:24];
+        end
+    end
+
+    task automatic clear();
+        for (int i = 0; i < WORDS; i = i + 1) begin
+            mem[i] = '0;
+        end
+    endtask
+
+    task automatic load_hex(input string path);
+        $display("[SIM] load %s", path);
+        $readmemh(path, mem);
+    endtask
+
+    task automatic load_memb(input string path);
+        $display("[SIM] load %s", path);
+        $readmemb(path, mem);
+    endtask
+
+    task automatic load_memb_at(input string path, input int unsigned start_word);
+        $display("[SIM] load %s at word 0x%0x", path, start_word);
+        $readmemb(path, mem, start_word);
+    endtask
+
+endmodule
