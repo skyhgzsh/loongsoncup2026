@@ -14,7 +14,7 @@ BUILD_DIR := build
 
 SIMU ?= 1
 TRACE ?= 0
-FREQ ?= 50000000
+FREQ ?= 233333333
 
 # Verilator binaries bake macro values into generated C++.  Keep each macro
 # configuration separate so, for example, a later default `make fib` cannot

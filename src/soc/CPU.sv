@@ -47,9 +47,12 @@ module CPU (
     logic     ISU_LSU_valid;
     ISU_LSU_t ISU_LSU_data;
     logic     LSU_ISU_ready;
-    logic     LSU_WBU_valid;
-    WBU_t     LSU_WBU_data;
-    logic     WBU_LSU_ready;
+    logic     lsu_wbu_raw_valid;
+    WBU_t     lsu_wbu_raw_data;
+    logic     lsu_wbu_raw_ready;
+    logic     lsu_wbu_valid;
+    WBU_t     lsu_wbu_data;
+    logic     wbu_lsu_ready;
 
     logic     ifu_isu_core_valid;
     IFU_ISU_t ifu_isu_core_data;
@@ -170,6 +173,18 @@ module CPU (
         .out_ready(LSU_ISU_ready)
     );
 
+    SKD #(.T(WBU_t)) u_skd_lsu_wbu (
+        .clk,
+        .rst,
+        .flu      (1'b0),
+        .in_valid (lsu_wbu_raw_valid),
+        .in_data  (lsu_wbu_raw_data),
+        .in_ready (lsu_wbu_raw_ready),
+        .out_valid(lsu_wbu_valid),
+        .out_data (lsu_wbu_data),
+        .out_ready(wbu_lsu_ready)
+    );
+
     IFU u_IFU (
         .clk,
         .rst,
@@ -288,9 +303,9 @@ module CPU (
     );
 
     WBU u_WBU (
-        .LSU_WBU_valid,
-        .LSU_WBU_data,
-        .WBU_LSU_ready,
+        .LSU_WBU_valid(lsu_wbu_valid),
+        .LSU_WBU_data (lsu_wbu_data),
+        .WBU_LSU_ready(wbu_lsu_ready),
         .MUL_WBU_valid(mul_wbu_valid),
         .MUL_WBU_data (mul_wbu_data),
         .WBU_MUL_ready(wbu_mul_ready),
@@ -316,9 +331,9 @@ module CPU (
         .ISU_LSU_valid,
         .ISU_LSU_data,
         .LSU_ISU_ready,
-        .LSU_WBU_valid,
-        .LSU_WBU_data,
-        .WBU_LSU_ready,
+        .LSU_WBU_valid(lsu_wbu_raw_valid),
+        .LSU_WBU_data (lsu_wbu_raw_data),
+        .WBU_LSU_ready(lsu_wbu_raw_ready),
         .base_ram_data,
         .base_ram_addr,
         .base_ram_be_n,
