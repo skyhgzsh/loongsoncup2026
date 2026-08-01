@@ -24,10 +24,6 @@ module cpu_tb;
     wire        ext_ram_oe_n;
     wire        ext_ram_we_n;
 
-    wire [15:0] leds;
-    wire [ 7:0] dpy0;
-    wire [ 7:0] dpy1;
-
     CPU dut (
         .clk,
         .rst,
@@ -44,10 +40,7 @@ module cpu_tb;
         .ext_ram_oe_n,
         .ext_ram_we_n,
         .txd,
-        .rxd,
-        .leds,
-        .dpy0,
-        .dpy1
+        .rxd
     );
 
     sim_board_sram_model u_bse_mem (

@@ -1,4 +1,7 @@
 SKD.sv
+RAM.sv
+BSE.sv
+EXT.sv
 IFU.sv
 ISU.sv
 ALU.sv

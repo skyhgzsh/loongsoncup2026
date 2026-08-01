@@ -25,10 +25,7 @@ module CPU (
 
     // UART and board diagnostics are implemented by the internal LSU.
     output wire        txd,
-    input  wire        rxd,
-    output wire [15:0] leds,
-    output wire [ 7:0] dpy0,
-    output wire [ 7:0] dpy1
+    input  wire        rxd
 );
 
     // Internal LSU stream connections.
@@ -335,10 +332,7 @@ module CPU (
         .ext_ram_oe_n,
         .ext_ram_we_n,
         .txd,
-        .rxd,
-        .leds,
-        .dpy0,
-        .dpy1
+        .rxd
     );
 
     ISU u_ISU (

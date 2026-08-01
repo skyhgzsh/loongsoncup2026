@@ -6,9 +6,9 @@ import CFG::*;
 import BUS::*;
 import ISA::*;
 
-// Single-issue load/store unit.  The SRAM pins are driven only while the
-// corresponding transaction is in state_work; UART accesses are handled by
-// the serial logic below and never alias either SRAM.
+// Address-domain router for BaseRAM, ExtRAM and the UART.  BaseRAM and
+// ExtRAM have independent controllers; this module only arbitrates their
+// shared IFU/WBU response streams.
 module LSU (
     input logic clk,
     input logic rst,
@@ -44,67 +44,196 @@ module LSU (
     output wire        ext_ram_we_n,
 
     output logic txd,
-    input  wire  rxd,
-
-    output logic [15:0] leds,
-    output logic [ 7:0] dpy0,
-    output logic [ 7:0] dpy1
+    input  wire  rxd
 );
 
-    typedef enum logic [1:0] {
-        state_idle  = 2'b00,
-        state_work  = 2'b01,
-        state_send  = 2'b10,
-        state_dummy = 2'b11
-    } state_t;
+    //=========================================================================
+    // Address decode
+    //=========================================================================
 
-    localparam int RAM_CYC = (CLK_FREQ + RAM_FREQ - 1) / RAM_FREQ;
-    localparam int CYC_W = (RAM_CYC <= 1) ? 1 : $clog2(RAM_CYC);
-    typedef logic [CYC_W-1:0] cyc_t;
-
-    state_t    BSE_state;
-    addr_sub_t BSE_addr;
-    data_t     BSE_wdata;
-    strb_t     BSE_ben_n;
-    data_t     BSE_rdata;
-    data_t     BSE_odata;
-    cyc_t      BSE_cyc;
-    logic      BSE_ext;
-    logic      BSE_write;
-    logic      BSE_dst;  // 0: instruction fetch, 1: data writeback
-    gpr_t      BSE_rd;
-
-`ifdef SIMU
-    Commit_t   BSE_Commit;
-`endif
-
+    addr_dom_t isu_dom;
+    logic      ifu_is_ext;
     logic      isu_is_ext;
     logic      isu_is_uart;
+    logic      isu_is_base;
     logic      isu_is_store;
     logic      isu_is_word;
-    addr_dom_t isu_dom;
 
-    logic      bse_req_valid;
-    logic      bse_req_shake;
-    logic      bse_wbu_valid;
-    logic      bse_ifu_valid;
-    logic      bse_wbu_ready;
+    always_comb begin
+        isu_dom      = ISU_LSU_data.addr[ADDR_DOM_H:ADDR_DOM_L];
+        ifu_is_ext   = IFU_LSU_data.addr[ADDR_SUB_H+1];
+        isu_is_ext   = isu_dom == EXT_DOM;
+        isu_is_uart  = isu_dom == URT_DOM;
+        isu_is_base  = isu_dom == BAS_DOM;
+        isu_is_store = ISU_LSU_data.oplsu inside {LsuStB, LsuStW};
+        isu_is_word  = ISU_LSU_data.oplsu inside {LsuLdW, LsuStW};
+    end
 
-    // UART state is intentionally inside LSU: it is another target of the
-    // same instruction-side request stream, not a separately visible FU.
+    //=========================================================================
+    // Independent BaseRAM and ExtRAM controllers
+    //=========================================================================
+
+    logic      bse_ram_valid;
+    addr_sub_t bse_ram_addr;
+    logic      bse_ram_wen;
+    data_t     bse_ram_wdata;
+    strb_t     bse_ram_be_n;
+    data_t     bse_ram_rdata;
+
+    logic      ext_ram_valid;
+    addr_sub_t ext_ram_addr_i;
+    logic      ext_ram_wen;
+    data_t     ext_ram_wdata;
+    strb_t     ext_ram_be_n_i;
+    data_t     ext_ram_rdata;
+
+    logic      bse_ifu_req_valid;
+    IFU_LSU_t bse_ifu_req_data;
+    logic      bse_ifu_req_ready;
+    logic      bse_ifu_rsp_valid;
+    LSU_IFU_t bse_ifu_rsp_data;
+    logic      bse_ifu_rsp_ready;
+
+    logic      ext_ifu_req_valid;
+    IFU_LSU_t ext_ifu_req_data;
+    logic      ext_ifu_req_ready;
+    logic      ext_ifu_rsp_valid;
+    LSU_IFU_t ext_ifu_rsp_data;
+    logic      ext_ifu_rsp_ready;
+
+    logic      bse_isu_req_valid;
+    ISU_LSU_t bse_isu_req_data;
+    logic      bse_isu_req_ready;
+    logic      bse_isu_rsp_valid;
+    WBU_t      bse_isu_rsp_data;
+    logic      bse_isu_rsp_ready;
+
+    logic      ext_isu_req_valid;
+    ISU_LSU_t ext_isu_req_data;
+    logic      ext_isu_req_ready;
+    logic      ext_isu_rsp_valid;
+    WBU_t      ext_isu_rsp_data;
+    logic      ext_isu_rsp_ready;
+
+    BSE u_BSE (
+        .clk,
+        .rst,
+        .RAM_valid     (bse_ram_valid),
+        .RAM_addr      (bse_ram_addr),
+        .RAM_wen       (bse_ram_wen),
+        .RAM_wdata     (bse_ram_wdata),
+        .RAM_be_n      (bse_ram_be_n),
+        .RAM_rdata     (bse_ram_rdata),
+        .IFU_RAM_valid (bse_ifu_req_valid),
+        .IFU_RAM_data  (bse_ifu_req_data),
+        .RAM_IFU_ready (bse_ifu_req_ready),
+        .RAM_IFU_valid (bse_ifu_rsp_valid),
+        .RAM_IFU_data  (bse_ifu_rsp_data),
+        .IFU_RAM_ready (bse_ifu_rsp_ready),
+        .ISU_RAM_valid (bse_isu_req_valid),
+        .ISU_RAM_data  (bse_isu_req_data),
+        .RAM_ISU_ready (bse_isu_req_ready),
+        .RAM_ISU_valid (bse_isu_rsp_valid),
+        .RAM_ISU_data  (bse_isu_rsp_data),
+        .ISU_RAM_ready (bse_isu_rsp_ready)
+    );
+
+    EXT u_EXT (
+        .clk,
+        .rst,
+        .RAM_valid     (ext_ram_valid),
+        .RAM_addr      (ext_ram_addr_i),
+        .RAM_wen       (ext_ram_wen),
+        .RAM_wdata     (ext_ram_wdata),
+        .RAM_be_n      (ext_ram_be_n_i),
+        .RAM_rdata     (ext_ram_rdata),
+        .IFU_RAM_valid (ext_ifu_req_valid),
+        .IFU_RAM_data  (ext_ifu_req_data),
+        .RAM_IFU_ready (ext_ifu_req_ready),
+        .RAM_IFU_valid (ext_ifu_rsp_valid),
+        .RAM_IFU_data  (ext_ifu_rsp_data),
+        .IFU_RAM_ready (ext_ifu_rsp_ready),
+        .ISU_RAM_valid (ext_isu_req_valid),
+        .ISU_RAM_data  (ext_isu_req_data),
+        .RAM_ISU_ready (ext_isu_req_ready),
+        .RAM_ISU_valid (ext_isu_rsp_valid),
+        .RAM_ISU_data  (ext_isu_rsp_data),
+        .ISU_RAM_ready (ext_isu_rsp_ready)
+    );
+
+    assign bse_ram_rdata = base_ram_data;
+    assign ext_ram_rdata = ext_ram_data;
+
+    // Active-low board controls are derived independently for each RAM.  A
+    // controller releases its data bus whenever it is not writing.
+    assign base_ram_addr = bse_ram_addr;
+    assign base_ram_be_n = bse_ram_be_n;
+    assign base_ram_ce_n = !bse_ram_valid;
+    assign base_ram_oe_n = !(bse_ram_valid && !bse_ram_wen);
+    assign base_ram_we_n = !(bse_ram_valid && bse_ram_wen);
+    assign base_ram_data = bse_ram_valid && bse_ram_wen ? bse_ram_wdata : 'z;
+
+    assign ext_ram_addr = ext_ram_addr_i;
+    assign ext_ram_be_n = ext_ram_be_n_i;
+    assign ext_ram_ce_n = !ext_ram_valid;
+    assign ext_ram_oe_n = !(ext_ram_valid && !ext_ram_wen);
+    assign ext_ram_we_n = !(ext_ram_valid && ext_ram_wen);
+    assign ext_ram_data = ext_ram_valid && ext_ram_wen ? ext_ram_wdata : 'z;
+
+    // Requests are routed by address domain.  Each controller arbitrates its
+    // own IFU/ISU inputs, so BaseRAM and ExtRAM can be active simultaneously.
+    always_comb begin
+        bse_ifu_req_valid = IFU_LSU_valid && !ifu_is_ext;
+        bse_ifu_req_data  = IFU_LSU_data;
+        ext_ifu_req_valid = IFU_LSU_valid && ifu_is_ext;
+        ext_ifu_req_data  = IFU_LSU_data;
+
+        bse_isu_req_valid = ISU_LSU_valid && isu_is_base;
+        bse_isu_req_data  = ISU_LSU_data;
+        ext_isu_req_valid = ISU_LSU_valid && isu_is_ext;
+        ext_isu_req_data  = ISU_LSU_data;
+
+        LSU_IFU_ready = ifu_is_ext ? ext_ifu_req_ready : bse_ifu_req_ready;
+    end
+
+    // IFU responses are ordered at this single mux.  A non-selected response
+    // keeps valid asserted in its controller until the mux accepts it.
+    always_comb begin
+        LSU_IFU_valid = 1'b0;
+        LSU_IFU_data  = '0;
+        bse_ifu_rsp_ready = 1'b0;
+        ext_ifu_rsp_ready = 1'b0;
+
+        if (bse_ifu_rsp_valid) begin
+            LSU_IFU_valid = 1'b1;
+            LSU_IFU_data  = bse_ifu_rsp_data;
+            bse_ifu_rsp_ready = IFU_LSU_ready;
+        end
+        else if (ext_ifu_rsp_valid) begin
+            LSU_IFU_valid = 1'b1;
+            LSU_IFU_data  = ext_ifu_rsp_data;
+            ext_ifu_rsp_ready = IFU_LSU_ready;
+        end
+    end
+
+    //=========================================================================
+    // UART response slot
+    //=========================================================================
+
     logic       uart_req_valid;
     logic       uart_req_ready;
-    logic       uart_wbu_valid;
-    WBU_t      uart_wbu_data;
-    logic       uart_wbu_ready;
+    logic       uart_req_fire;
+    logic       uart_rsp_valid;
+    WBU_t       uart_rsp_data;
+    logic       uart_rsp_ready;
+    logic       uart_rsp_fire;
     logic [24:0] uart_addr;
     logic [5:0] uart_offset;
+    logic       uart_data_access;
     logic       uart_req_data;
     logic       uart_req_ctrl;
     logic       uart_req_stat;
     logic [7:0] uart_wbyte;
-    logic       uart_byte_access;
-    logic [2:0] uart_byte_index;
     logic       uart_tx_on;
     logic       uart_tx_start;
     logic [7:0] uart_tx_data;
@@ -113,34 +242,7 @@ module LSU (
     logic       uart_rx_ready;
     logic       uart_rx_clear;
     logic [7:0] uart_rx_data;
-    logic       uart_rsp_valid;
-    WBU_t      uart_rsp_data;
-    logic [5:0] uart_access;
-    logic [7:0] uart_debug_data;
     data_t      uart_read_data;
-    logic       uart_req_fire;
-    logic       uart_rsp_fire;
-
-    function automatic logic [7:0] hex_to_7seg(input logic [3:0] value);
-        unique case (value)
-            4'h0: hex_to_7seg = 8'hc0;
-            4'h1: hex_to_7seg = 8'hf9;
-            4'h2: hex_to_7seg = 8'ha4;
-            4'h3: hex_to_7seg = 8'hb0;
-            4'h4: hex_to_7seg = 8'h99;
-            4'h5: hex_to_7seg = 8'h92;
-            4'h6: hex_to_7seg = 8'h82;
-            4'h7: hex_to_7seg = 8'hf8;
-            4'h8: hex_to_7seg = 8'h80;
-            4'h9: hex_to_7seg = 8'h90;
-            4'ha: hex_to_7seg = 8'h88;
-            4'hb: hex_to_7seg = 8'h83;
-            4'hc: hex_to_7seg = 8'hc6;
-            4'hd: hex_to_7seg = 8'ha1;
-            4'he: hex_to_7seg = 8'h86;
-            4'hf: hex_to_7seg = 8'h8e;
-        endcase
-    endfunction
 
     async_transmitter #(
         .ClkFrequency(CLK_FREQ),
@@ -164,51 +266,19 @@ module LSU (
         .RxD_data      (uart_rx_data)
     );
 
-    // Keep ingress readiness in a data-independent process.  The request
-    // decoder below consumes ISU_LSU_data; combining both in one process can
-    // make synthesis/lint conservatively report a false ready/data loop.
     always_comb begin
-        LSU_IFU_ready = !rst && BSE_state == state_idle;
-        LSU_ISU_ready = !rst && BSE_state == state_idle && !IFU_LSU_valid &&
-                        (!uart_rsp_valid || WBU_LSU_ready);
-    end
-
-    always_comb begin
-        isu_dom      = ISU_LSU_data.addr[ADDR_DOM_H:ADDR_DOM_L];
-        isu_is_ext   = isu_dom == EXT_DOM;
-        isu_is_uart  = isu_dom == URT_DOM;
-        isu_is_store = ISU_LSU_data.oplsu inside {LsuStB, LsuStW};
-        isu_is_word  = ISU_LSU_data.oplsu inside {LsuLdW, LsuStW};
-
-        // Decode the UART by its complete byte offset.  Comparing only the
-        // word index aliases DATA and CTRL, and aliases STATUS with all of
-        // word 1.
-        uart_addr   = ISU_LSU_data.addr[ADDR_H:0] - UART_BASE_ADDR[ADDR_H:0];
-        uart_offset = uart_addr[5:0];
-        uart_req_data = !isu_is_store && !isu_is_word &&
-                        uart_offset == UART_DATA_OFFS[5:0];
-        uart_req_ctrl = isu_is_store && !isu_is_word &&
-                        uart_offset == UART_CTRL_OFFS[5:0];
-        uart_req_stat = !isu_is_store && !isu_is_word &&
-                        uart_offset == UART_STAT_OFFS[5:0];
-
-        // ST.B carries the architectural source byte in bits [7:0].
-        uart_wbyte = ISU_LSU_data.data[7:0];
-
-        uart_byte_access = 1'b1;
-        uart_byte_index = '0;
-        unique case (uart_offset)
-            6'd0: uart_byte_index = 3'd0;
-            6'd1: uart_byte_index = 3'd1;
-            6'd2: uart_byte_index = 3'd2;
-            6'd3: uart_byte_index = 3'd3;
-            6'd4: uart_byte_index = 3'd4;
-            6'd5: uart_byte_index = 3'd5;
-            default: uart_byte_access = 1'b0;
-        endcase
+        uart_addr        = ISU_LSU_data.addr[ADDR_H:0] - UART_BASE_ADDR[ADDR_H:0];
+        uart_offset      = uart_addr[5:0];
+        uart_data_access = !isu_is_word && uart_offset == UART_DATA_OFFS[5:0];
+        uart_req_data    = uart_data_access;
+        uart_req_ctrl    = isu_is_store && !isu_is_word &&
+                           uart_offset == UART_CTRL_OFFS[5:0];
+        uart_req_stat    = !isu_is_store && !isu_is_word &&
+                           uart_offset == UART_STAT_OFFS[5:0];
+        uart_wbyte       = ISU_LSU_data.data[7:0];
 
         uart_read_data = '0;
-        if (uart_req_data) begin
+        if (!isu_is_store && uart_req_data) begin
             uart_read_data = {{24{uart_rx_data[7]}}, uart_rx_data};
         end
         else if (uart_req_stat) begin
@@ -216,180 +286,64 @@ module LSU (
             uart_read_data[5] = uart_tx_on && !(uart_tx_busy || uart_tx_start);
         end
 
-        // UART response and request handshakes are local to LSU.  A write is
-        // complete at request acceptance; reads occupy the one response slot.
-        uart_wbu_valid = !rst && uart_rsp_valid;
-        uart_wbu_data  = uart_rsp_data;
-        uart_wbu_ready = WBU_LSU_ready;
-        uart_rsp_fire  = uart_rsp_valid && uart_wbu_ready;
-        uart_req_valid = !rst && BSE_state == state_idle &&
-                         !IFU_LSU_valid && ISU_LSU_valid && isu_is_uart;
-        // Keep ready independent of the current ISU valid/data.  Otherwise
-        // ISU's ready calculation and this UART request calculation form a
-        // combinational loop through the IFU/ISU skid buffer.
-        uart_req_ready = !rst && BSE_state == state_idle && !IFU_LSU_valid &&
-                         (!uart_rsp_valid || uart_wbu_ready);
+        uart_req_valid = !rst && ISU_LSU_valid && isu_is_uart;
+        uart_req_ready = !rst && (!uart_rsp_valid || uart_rsp_ready);
         uart_req_fire  = uart_req_valid && uart_req_ready;
         uart_rx_clear  = rst || (uart_req_fire && !isu_is_store && uart_req_data);
 
-        // Physical requests are accepted only while no SRAM transaction is
-        // active. IFU has priority over a data request during line refill.
-        bse_req_valid = !rst && BSE_state == state_idle &&
-                        (IFU_LSU_valid || (ISU_LSU_valid && !isu_is_uart));
-        bse_req_shake = bse_req_valid &&
-                        (IFU_LSU_valid ? LSU_IFU_ready : LSU_ISU_ready);
-
-        BSE_odata = BSE_rdata;
-        unique case (BSE_ben_n)
-            4'b1110: BSE_odata = {{24{BSE_rdata[7]}}, BSE_rdata[7:0]};
-            4'b1101: BSE_odata = {{24{BSE_rdata[15]}}, BSE_rdata[15:8]};
-            4'b1011: BSE_odata = {{24{BSE_rdata[23]}}, BSE_rdata[23:16]};
-            4'b0111: BSE_odata = {{24{BSE_rdata[31]}}, BSE_rdata[31:24]};
-            default: BSE_odata = BSE_rdata;
-        endcase
-
-        bse_ifu_valid = !rst && BSE_state == state_send && !BSE_dst;
-        bse_wbu_valid = !rst && BSE_state == state_send && BSE_dst;
-        bse_wbu_ready = WBU_LSU_ready && !uart_wbu_valid;
-
-        LSU_IFU_valid = bse_ifu_valid;
-        LSU_IFU_data = '0;
-        LSU_IFU_data.data = BSE_rdata;
-
-        LSU_WBU_valid = uart_wbu_valid || bse_wbu_valid;
-        LSU_WBU_data = '0;
-        if (uart_wbu_valid) begin
-            LSU_WBU_data = uart_wbu_data;
+        if (isu_is_uart) begin
+            LSU_ISU_ready = uart_req_ready;
         end
-        else if (bse_wbu_valid) begin
-            LSU_WBU_data.data = BSE_odata;
-            LSU_WBU_data.gr = BSE_rd;
-`ifdef SIMU
-            LSU_WBU_data.Commit = BSE_Commit;
-            LSU_WBU_data.Commit.data = BSE_odata;
-`endif
+        else if (isu_is_ext) begin
+            LSU_ISU_ready = ext_isu_req_ready;
         end
-
-`ifdef SIMU
-        LSU_IFU_data.Commit = BSE_Commit;
-        LSU_IFU_data.Commit.data = BSE_rdata;
-`endif
-
-        txd = (!rst && uart_tx_on) ? uart_txd_raw : 1'b1;
-        leds = '0;
-        leds[5:0] = uart_access;
-        leds[13:6] = uart_debug_data;
-        leds[15] = uart_tx_on;
-        dpy0 = hex_to_7seg(uart_debug_data[3:0]);
-        dpy1 = hex_to_7seg(uart_debug_data[7:4]);
-    end
-
-    // SRAM pins are inactive, and the bidirectional data buses are released,
-    // in every state other than the active SRAM transaction state.
-    wire BSE_active = BSE_state == state_work;
-    assign base_ram_addr = (!BSE_active || BSE_ext) ? '0 : BSE_addr;
-    assign base_ram_be_n = (!BSE_active || BSE_ext) ? 4'b1111 : BSE_ben_n;
-    assign base_ram_ce_n = (!BSE_active || BSE_ext) ? 1'b1 : 1'b0;
-    assign base_ram_oe_n = (!BSE_active || BSE_ext || BSE_write) ? 1'b1 : 1'b0;
-    assign base_ram_we_n = (!BSE_active || BSE_ext || !BSE_write) ? 1'b1 : 1'b0;
-    assign base_ram_data = BSE_active && !BSE_ext && BSE_write ? BSE_wdata : 'z;
-
-    assign ext_ram_addr = (!BSE_active || !BSE_ext) ? '0 : BSE_addr;
-    assign ext_ram_be_n = (!BSE_active || !BSE_ext) ? 4'b1111 : BSE_ben_n;
-    assign ext_ram_ce_n = (!BSE_active || !BSE_ext) ? 1'b1 : 1'b0;
-    assign ext_ram_oe_n = (!BSE_active || !BSE_ext || BSE_write) ? 1'b1 : 1'b0;
-    assign ext_ram_we_n = (!BSE_active || !BSE_ext || !BSE_write) ? 1'b1 : 1'b0;
-    assign ext_ram_data = BSE_active && BSE_ext && BSE_write ? BSE_wdata : 'z;
-
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            BSE_state <= state_idle;
-            BSE_addr <= '0;
-            BSE_wdata <= '0;
-            BSE_ben_n <= 4'b1111;
-            BSE_rdata <= '0;
-            BSE_cyc <= '0;
-            BSE_ext <= 1'b0;
-            BSE_write <= 1'b0;
-            BSE_dst <= 1'b0;
-            BSE_rd <= '0;
-`ifdef SIMU
-            BSE_Commit <= '0;
-`endif
+        else if (isu_is_base) begin
+            LSU_ISU_ready = bse_isu_req_ready;
         end
         else begin
-            unique case (BSE_state)
-                state_idle: begin
-                    if (bse_req_shake) begin
-                        BSE_state <= state_work;
-                        BSE_cyc <= '0;
-                        if (IFU_LSU_valid) begin
-                            BSE_addr <= IFU_LSU_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-                            BSE_ben_n <= 4'b0000;
-                            BSE_ext <= IFU_LSU_data.addr[ADDR_SUB_H+1];
-                            BSE_write <= 1'b0;
-                            BSE_dst <= 1'b0;
-`ifdef SIMU
-                            BSE_Commit <= IFU_LSU_data.Commit;
-`endif
-                        end
-                        else begin
-                            BSE_addr <= ISU_LSU_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-                            BSE_wdata <= ISU_LSU_data.data << {ISU_LSU_data.addr[ADDR_SUB_L-1:0], 3'b0};
-                            BSE_ben_n <= isu_is_word ? 4'b0000 :
-                                         ~(4'b0001 << ISU_LSU_data.addr[ADDR_SUB_L-1:0]);
-                            BSE_ext <= isu_is_ext;
-                            BSE_write <= isu_is_store;
-                            BSE_dst <= 1'b1;
-                            BSE_rd <= ISU_LSU_data.gr;
-`ifdef SIMU
-                            BSE_Commit <= ISU_LSU_data.Commit;
-`endif
-                            if (!(isu_dom inside {BAS_DOM, EXT_DOM})) begin
-                                BSE_state <= isu_is_store ? state_idle : state_dummy;
-                                BSE_rdata <= '0;
-                            end
-                        end
-                    end
-                end
-
-                state_work: begin
-                    if (BSE_cyc >= cyc_t'(RAM_CYC - 1)) begin
-                        if (BSE_write) begin
-                            BSE_state <= state_idle;
-                        end
-                        else begin
-                            BSE_rdata <= BSE_ext ? ext_ram_data : base_ram_data;
-                            BSE_state <= state_send;
-                        end
-                    end
-                    else begin
-                        BSE_cyc <= BSE_cyc + 1'b1;
-                    end
-                end
-
-                state_dummy: begin
-                    BSE_state <= state_send;
-                end
-
-                state_send: begin
-                    if (BSE_dst ? bse_wbu_ready : IFU_LSU_ready) begin
-                        BSE_state <= state_idle;
-                    end
-                end
-            endcase
+            // Addresses outside the documented BaseRAM/ExtRAM/UART map are
+            // outside this LSU's contract.
+            LSU_ISU_ready = 1'b0;
         end
+
+        txd = (!rst && uart_tx_on) ? uart_txd_raw : 1'b1;
+    end
+
+    // WBU is a single response stream.  The selected source receives ready;
+    // all other sources retain their response until a later cycle.
+    always_comb begin
+        LSU_WBU_valid = 1'b0;
+        LSU_WBU_data  = '0;
+        bse_isu_rsp_ready = 1'b0;
+        ext_isu_rsp_ready = 1'b0;
+        uart_rsp_ready    = 1'b0;
+
+        if (bse_isu_rsp_valid) begin
+            LSU_WBU_valid = 1'b1;
+            LSU_WBU_data  = bse_isu_rsp_data;
+            bse_isu_rsp_ready = WBU_LSU_ready;
+        end
+        else if (ext_isu_rsp_valid) begin
+            LSU_WBU_valid = 1'b1;
+            LSU_WBU_data  = ext_isu_rsp_data;
+            ext_isu_rsp_ready = WBU_LSU_ready;
+        end
+        else if (uart_rsp_valid) begin
+            LSU_WBU_valid = 1'b1;
+            LSU_WBU_data  = uart_rsp_data;
+            uart_rsp_ready = WBU_LSU_ready;
+        end
+
+        uart_rsp_fire  = uart_rsp_valid && uart_rsp_ready;
     end
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            uart_tx_on <= 1'b0;
+            uart_tx_on    <= 1'b0;
             uart_tx_start <= 1'b0;
-            uart_tx_data <= '0;
-            uart_access <= '0;
-            uart_debug_data <= '0;
+            uart_tx_data  <= '0;
             uart_rsp_valid <= 1'b0;
-            uart_rsp_data <= '0;
+            uart_rsp_data  <= '0;
         end
         else begin
             uart_tx_start <= 1'b0;
@@ -397,33 +351,31 @@ module LSU (
             if (uart_rsp_fire) begin
                 uart_rsp_valid <= 1'b0;
             end
-
             if (uart_req_fire) begin
-                if (uart_byte_access) begin
-                    uart_access[uart_byte_index] <= 1'b1;
-                end
-
-                if (ISU_LSU_data.oplsu inside {LsuStB, LsuStW}) begin
-                    uart_debug_data <= uart_wbyte;
+                if (isu_is_store) begin
                     if (uart_req_ctrl) begin
                         uart_tx_on <= uart_wbyte[0];
                     end
+                    // DATA writes are accepted only when TX is enabled.  The
+                    // transmitter itself ignores a start while busy; software
+                    // is expected to poll UART_STATUS.TX_READY first.
                     if (uart_req_data && uart_tx_on) begin
-                        uart_tx_data <= uart_wbyte;
+                        uart_tx_data  <= uart_wbyte;
                         uart_tx_start <= 1'b1;
                     end
                 end
                 else begin
-                    uart_rsp_valid <= 1'b1;
-                    uart_rsp_data <= '0;
-                    uart_rsp_data.data <= uart_read_data;
-                    uart_rsp_data.gr <= ISU_LSU_data.gr;
+                    uart_rsp_valid       <= 1'b1;
+                    uart_rsp_data        <= '0;
+                    uart_rsp_data.data  <= uart_read_data;
+                    uart_rsp_data.gr    <= ISU_LSU_data.gr;
 `ifdef SIMU
-                    uart_rsp_data.Commit <= ISU_LSU_data.Commit;
+                    uart_rsp_data.Commit      <= ISU_LSU_data.Commit;
                     uart_rsp_data.Commit.data <= uart_read_data;
 `endif
                 end
             end
+
         end
     end
 

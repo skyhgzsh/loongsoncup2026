@@ -69,10 +69,7 @@ module thinpad_top (
         .ext_ram_oe_n,
         .ext_ram_we_n,
         .txd,
-        .rxd,
-        .leds,
-        .dpy0,
-        .dpy1
+        .rxd
     );
 
 endmodule

@@ -27,10 +27,6 @@ module lsu_direct_tb;
     WBU_t     wbu_data;
     logic     wbu_ready = 1'b1;
 
-    logic [15:0] leds;
-    logic [7:0]  dpy0;
-    logic [7:0]  dpy1;
-
     tri [31:0] base_data;
     tri [31:0] ext_data;
     logic [19:0] base_addr;
@@ -75,10 +71,7 @@ module lsu_direct_tb;
         .ext_ram_oe_n(ext_oe_n),
         .ext_ram_we_n(ext_we_n),
         .txd,
-        .rxd,
-        .leds,
-        .dpy0,
-        .dpy1
+        .rxd
     );
 
     assign base_data = (!base_ce_n && !base_oe_n && base_we_n)
@@ -102,6 +95,27 @@ module lsu_direct_tb;
     end
 
     always #5 clk = ~clk;
+
+    task automatic expect_uart_byte(input logic [7:0] expected);
+        begin
+            // SIMULATION mode in async.v emits one start/data/stop bit per
+            // clock.  Sample at negedges so each value is stable after the
+            // transmitter's posedge state transition.
+            @(negedge clk);
+            while (txd !== 1'b0) @(negedge clk);
+            for (int i = 0; i < 8; i++) begin
+                @(negedge clk);
+                if (txd !== expected[i]) begin
+                    $fatal(1, "UART TX bit[%0d]=%b expected %b",
+                           i, txd, expected[i]);
+                end
+            end
+            @(negedge clk);
+            if (txd !== 1'b1) begin
+                $fatal(1, "UART TX stop bit=%b", txd);
+            end
+        end
+    endtask
 
     task automatic issue_data(
         input OpLsu_t op,
@@ -173,27 +187,31 @@ module lsu_direct_tb;
         end
 
         issue_data(LsuLdB, UART0 + 25'd5, '0, 5'd6, result);
-        if (result !== '0 || leds[5] !== 1'b1) begin
-            $fatal(1, "UART initial status=%08x leds=%b", result, leds[5:0]);
+        if (result !== '0) begin
+            $fatal(1, "UART initial status=%08x", result);
         end
 
         issue_data(LsuStB, UART0 + 25'd3, 32'h0000_0001, '0, result);
-        if (!leds[15] || !leds[3]) begin
-            $fatal(1, "UART control write leds=%b", leds);
-        end
-        issue_data(LsuStB, UART0, 32'h0000_00a5, '0, result);
-        if (!leds[0] || leds[13:6] !== 8'ha5) begin
-            $fatal(1, "UART data debug leds=%b", leds);
-        end
-
         issue_data(LsuLdB, UART0 + 25'd5, '0, 5'd7, result);
         if (result[5] !== 1'b1) begin
-            $fatal(1, "UART TX_READY status=%08x", result);
+            $fatal(1, "UART control write did not enable TX: %08x", result);
         end
 
-        issue_data(LsuLdB, 25'h1e0_0000, '0, 5'd8, result);
-        if (result !== '0) begin
-            $fatal(1, "Unsupported MMIO read=%08x", result);
+        // Exercise the supervisor's setup writes.  +1/+2/+4 are accepted and
+        // intentionally ignored by the fixed-baud implementation.
+        issue_data(LsuStB, UART0 + 25'd2, 32'h0000_0007, '0, result);
+        issue_data(LsuStB, UART0 + 25'd3, 32'h0000_0080, '0, result);
+        issue_data(LsuStB, UART0 + 25'd1, '0, '0, result);
+        issue_data(LsuStB, UART0, 32'h0000_000e, '0, result);
+        issue_data(LsuStB, UART0 + 25'd3, 32'h0000_0003, '0, result);
+        issue_data(LsuStB, UART0 + 25'd4, '0, '0, result);
+        issue_data(LsuStB, UART0, 32'h0000_00a5, '0, result);
+        expect_uart_byte(8'ha5);
+
+        repeat (15) @(negedge clk);
+        issue_data(LsuLdB, UART0 + 25'd5, '0, 5'd8, result);
+        if (result[5] !== 1'b1) begin
+            $fatal(1, "UART TX did not return ready: %08x", result);
         end
 
         $display("[SIM] LSU BaseRAM/ExtRAM/UART test passed");
