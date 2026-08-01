@@ -41,6 +41,7 @@ module thinpad_top (
 
     // Generate Soc Clock
     wire locked;
+    reg  rst_reg;
     clk_boost u_clk_boost (
         .clk_in1 (clk_50M),
         .reset   (reset_btn),
@@ -49,7 +50,8 @@ module thinpad_top (
     );
 
     // Generate Soc Reset
-    always_ff @(posedge clk) rst <= ~locked;
+    assign rst = rst_reg;
+    always @(posedge clk) rst_reg <= ~locked;
 
 `endif
 

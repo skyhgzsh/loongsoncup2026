@@ -11,3 +11,4 @@ WBU.sv
 async.v
 LSU.sv
 CPU.sv
+thinpad_top.v
