@@ -1,5 +1,7 @@
+`include "CFG.svh"
 `include "BUS.svh"
 
+import CFG::*;
 import BUS::*;
 
 module EXT (
