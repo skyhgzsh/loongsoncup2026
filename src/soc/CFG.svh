@@ -56,7 +56,7 @@ package CFG;
 `ifdef FREQ
     localparam int CLK_FREQ = `FREQ;
 `else
-    localparam int CLK_FREQ = 230_000_000;
+    localparam int CLK_FREQ = 225_000_000;
 `endif
 
     // SRAM empirically reaches ~60 MHz;
@@ -139,6 +139,46 @@ package CFG;
         logic [31:0] data;  // LSU, ALU, MUL, BSE, EXT, URT
         logic [4:0]  rd;    // ISU
     } Commit_t;
+
+    // One sampled instruction location in the simulation-only pipeline trace.
+    // SKD reg entries are represented by their downstream stage; only the
+    // extra skid entry gets a separate *_SKD stage.
+    typedef enum logic [4:0] {
+        KonataNone,
+        KonataIFU,
+        KonataSKD_IFU_ISU,
+        KonataISU,
+        KonataSKD_ISU_BJU,
+        KonataBJU,
+        KonataSKD_BJU_WBU,
+        KonataREG_BJU_WBU,
+        KonataSKD_ISU_ALU,
+        KonataALU,
+        KonataSKD_ALU_WBU,
+        KonataREG_ALU_WBU,
+        KonataSKD_ISU_MUL,
+        KonataMUL0,
+        KonataMUL1,
+        KonataMUL2,
+        KonataSKD_MUL_WBU,
+        KonataREG_MUL_WBU,
+        KonataSKD_ISU_LSU,
+        KonataLSU,
+        KonataBSE,
+        KonataEXT,
+        KonataURT,
+        KonataSKD_LSU_WBU,
+        KonataREG_LSU_WBU,
+        KonataWBU
+    } KonataStage_t;
+
+    typedef struct packed {
+        logic         valid;
+        KonataStage_t stage;
+        Commit_t      Commit;
+    } KonataLane_t;
+
+    localparam int KONATA_LANE_COUNT = 25;
 `endif
 
 endpackage

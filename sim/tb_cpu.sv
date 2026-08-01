@@ -1,14 +1,30 @@
 `timescale 1ns/1ps
 
 `include "CFG.svh"
+`include "BUS.svh"
 
 import CFG::*;
+import BUS::*;
 
 module cpu_tb;
     logic clk = 1'b0;
     logic rst = 1'b1;
     logic rxd = 1'b1;
     wire  txd;
+
+    logic    commit_valid_bse;
+    Commit_t commit_bse;
+    logic    commit_valid_ext;
+    Commit_t commit_ext;
+    logic    commit_valid_urt;
+    Commit_t commit_urt;
+    logic    commit_valid_nul;
+    Commit_t commit_nul;
+    logic    commit_valid_wbu;
+    Commit_t commit_wbu;
+    KonataLane_t konata_lanes [0:KONATA_LANE_COUNT-1];
+    logic        konata_flush_valid;
+    logic [31:0] konata_flush_cntr;
 
     tri  [31:0] base_ram_data;
     wire [19:0] base_ram_addr;
@@ -40,7 +56,36 @@ module cpu_tb;
         .ext_ram_oe_n,
         .ext_ram_we_n,
         .txd,
-        .rxd
+        .rxd,
+        .commit_valid_bse,
+        .commit_bse,
+        .commit_valid_ext,
+        .commit_ext,
+        .commit_valid_urt,
+        .commit_urt,
+        .commit_valid_nul,
+        .commit_nul,
+        .commit_valid_wbu,
+        .commit_wbu,
+        .konata_lanes,
+        .konata_flush_valid,
+        .konata_flush_cntr
+    );
+
+    KonataTrace u_konata_trace (
+        .clk,
+        .rst,
+        .lanes(konata_lanes),
+        .flush_valid(konata_flush_valid),
+        .flush_cntr(konata_flush_cntr),
+        .retire_valid_bse(commit_valid_bse),
+        .retire_bse(commit_bse),
+        .retire_valid_ext(commit_valid_ext),
+        .retire_ext(commit_ext),
+        .retire_valid_urt(commit_valid_urt),
+        .retire_urt(commit_urt),
+        .retire_valid_wbu(commit_valid_wbu),
+        .retire_wbu(commit_wbu)
     );
 
     sim_board_sram_model u_bse_mem (
@@ -191,14 +236,43 @@ module cpu_tb;
     string bse_ref_mif;
     string ext_hex;
     string ext_mif;
+    string commit_trace_path;
+    integer commit_trace_fd;
     int unsigned bse_ref_start;
     int unsigned ext_mif_start;
     int unsigned cycles = 10_000;
     int unsigned measured_cycles;
 
+    task automatic write_commit(input Commit_t commit);
+        if (commit_trace_fd != 0) begin
+            $fdisplay(commit_trace_fd,
+                "%0d %08x %08x %08x %08x %0d %0d %0d %08x %0d",
+                commit.cntr, commit.PC, commit.inst, commit.NPC,
+                commit.addr, commit.len, commit.wen, commit.sign,
+                commit.data, commit.rd);
+        end
+    endtask
+
+    always @(posedge clk) begin
+        if (!rst && commit_trace_fd != 0) begin
+            if (commit_valid_wbu) write_commit(commit_wbu);
+            if (commit_valid_bse) write_commit(commit_bse);
+            if (commit_valid_ext) write_commit(commit_ext);
+            if (commit_valid_urt) write_commit(commit_urt);
+        end
+    end
+
     initial begin
+        commit_trace_fd      = 0;
         u_bse_mem.clear();
         u_ext_mem.clear();
+
+        if ($value$plusargs("COMMIT_TRACE=%s", commit_trace_path)) begin
+            commit_trace_fd = $fopen(commit_trace_path, "w");
+            if (commit_trace_fd == 0) begin
+                $fatal(1, "cannot open commit trace %s", commit_trace_path);
+            end
+        end
 
         if ($value$plusargs("BSE_HEX=%s", bse_hex)) begin
             u_bse_mem.load_hex(bse_hex);
@@ -276,6 +350,8 @@ module cpu_tb;
                      dut.u_ISU.reg_GPR[4], dut.u_ISU.reg_GPR[5],
                      dut.u_ISU.reg_GPR[6], u_ext_mem.mem[DONE_RAM_ADDR]);
         end
+        @(negedge clk);
+        if (commit_trace_fd != 0) $fclose(commit_trace_fd);
         $finish;
     end
 

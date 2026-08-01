@@ -1,6 +1,7 @@
 VERILATOR ?= verilator
 PYTHON ?= python3
 HOSTCC ?= gcc
+GZIP ?= gzip
 CROSS_PREFIX ?= loongarch32r-linux-gnusf-
 CROSS_CC := $(CROSS_PREFIX)gcc
 CROSS_LD := $(CROSS_PREFIX)ld
@@ -14,7 +15,7 @@ BUILD_DIR := build
 
 SIMU ?= 1
 TRACE ?= 0
-FREQ ?= 230000000
+FREQ ?= 225000000
 
 # Verilator binaries bake macro values into generated C++.  Keep each macro
 # configuration separate so, for example, a later default `make fib` cannot
@@ -44,7 +45,7 @@ SUP_VFLAGS := --binary --timing --sv $(WARN_FLAGS) $(DEFINES) \
 	-I$(RTL_DIR) -f $(RTL_DIR)/filelist.f \
 	--top-module supervisor_tb --Mdir $(SUP_OBJ_DIR)
 
-TB_SRCS := tb_cpu.sv sram_model.sv
+TB_SRCS := tb_cpu.sv sram_model.sv KonataTrace.sv
 RTL_SRCS := $(foreach f,$(shell sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$$/d' $(RTL_DIR)/filelist.f),$(RTL_DIR)/$(f))
 SIM_EXE := $(OBJ_DIR)/Vcpu_tb
 URT_EXE := $(URT_OBJ_DIR)/Vlsu_direct_tb
@@ -108,9 +109,15 @@ SUPERVISOR_MIXED_CYCLES ?= 20000000
 SUPERVISOR_MATRIX_CYCLES ?= 120000000
 SUPERVISOR_CRYPTO_CYCLES ?= 250000000
 
+KONATA_DIR ?= $(BUILD_DIR)/konata
+KONATA_PERIOD ?= 200000
+KONATA_SAMPLE ?= 200
+KONATA_ARGS = +KONATA_PERIOD=$(KONATA_PERIOD) +KONATA_SAMPLE=$(KONATA_SAMPLE)
+
 .PHONY: all lint run fib stream matrix mixed crypto uart \
 	supervisor-build supervisor-run supervisor-stream supervisor-mixed \
-	supervisor-matrix supervisor-crypto supervisor-all clean
+	supervisor-matrix supervisor-crypto supervisor-all \
+	konata-stream konata-mixed konata-matrix konata-crypto konata-all clean
 
 all: run
 
@@ -126,9 +133,9 @@ $(URT_EXE): tb_lsu_direct.sv $(RTL_SRCS)
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)
 	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) $(URT_VFLAGS) tb_lsu_direct.sv
 
-$(SUP_EXE): tb_supervisor.sv sram_model.sv $(RTL_SRCS)
+$(SUP_EXE): tb_supervisor.sv sram_model.sv KonataTrace.sv $(RTL_SRCS)
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)
-	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) $(SUP_VFLAGS) tb_supervisor.sv sram_model.sv
+	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) $(SUP_VFLAGS) tb_supervisor.sv sram_model.sv KonataTrace.sv
 
 run: $(SIM_EXE)
 	$(SIM_EXE) $(ARGS)
@@ -250,6 +257,41 @@ supervisor-crypto: supervisor-build $(CRYPTO_REF_MIF) $(SUP_EXE)
 	$(MAKE) supervisor-run ARGS="+BSE_MIF=$(SUPERVISOR_KERNEL_MIF) +BSE_REF_MIF=$(CRYPTO_REF_MIF) +BSE_REF_START=80000 +UART_SCRIPT=$(SUPERVISOR_CRYPTO_UART) +CYCLES=$(SUPERVISOR_CRYPTO_CYCLES) +CHECK_CRYPTO"
 
 supervisor-all: supervisor-stream supervisor-mixed supervisor-matrix supervisor-crypto
+
+konata-stream: supervisor-build $(SUPERVISOR_STREAM_MIF) $(SUP_EXE)
+	mkdir -p $(KONATA_DIR)
+	$(SUP_EXE) +BSE_MIF=$(SUPERVISOR_STREAM_MIF) \
+		+UART_SCRIPT=$(SUPERVISOR_STREAM_UART) \
+		+CYCLES=$(SUPERVISOR_STREAM_CYCLES) +CHECK_STREAM \
+		+KONATA_TRACE=$(KONATA_DIR)/stream.rtl.konata $(KONATA_ARGS)
+	$(GZIP) -f $(KONATA_DIR)/stream.rtl.konata
+
+konata-mixed: supervisor-build $(MIXED_EXT_MIF) $(SUP_EXE)
+	mkdir -p $(KONATA_DIR)
+	$(SUP_EXE) +BSE_MIF=$(SUPERVISOR_KERNEL_MIF) \
+		+EXT_MIF=$(MIXED_EXT_MIF) +UART_SCRIPT=$(SUPERVISOR_MIXED_UART) \
+		+CYCLES=$(SUPERVISOR_MIXED_CYCLES) +CHECK_MIXED \
+		+KONATA_TRACE=$(KONATA_DIR)/mixed.rtl.konata $(KONATA_ARGS)
+	$(GZIP) -f $(KONATA_DIR)/mixed.rtl.konata
+
+konata-matrix: supervisor-build $(MATRIX_EXT_MIF) $(SUP_EXE)
+	mkdir -p $(KONATA_DIR)
+	$(SUP_EXE) +BSE_MIF=$(SUPERVISOR_KERNEL_MIF) \
+		+EXT_MIF=$(MATRIX_EXT_MIF) +UART_SCRIPT=$(SUPERVISOR_MATRIX_UART) \
+		+CYCLES=$(SUPERVISOR_MATRIX_CYCLES) +CHECK_MATRIX \
+		+KONATA_TRACE=$(KONATA_DIR)/matrix.rtl.konata $(KONATA_ARGS)
+	$(GZIP) -f $(KONATA_DIR)/matrix.rtl.konata
+
+konata-crypto: supervisor-build $(CRYPTO_REF_MIF) $(SUP_EXE)
+	mkdir -p $(KONATA_DIR)
+	$(SUP_EXE) +BSE_MIF=$(SUPERVISOR_KERNEL_MIF) \
+		+BSE_REF_MIF=$(CRYPTO_REF_MIF) +BSE_REF_START=80000 \
+		+UART_SCRIPT=$(SUPERVISOR_CRYPTO_UART) \
+		+CYCLES=$(SUPERVISOR_CRYPTO_CYCLES) +CHECK_CRYPTO \
+		+KONATA_TRACE=$(KONATA_DIR)/crypto.rtl.konata $(KONATA_ARGS)
+	$(GZIP) -f $(KONATA_DIR)/crypto.rtl.konata
+
+konata-all: konata-stream konata-mixed konata-matrix konata-crypto
 
 uart: $(URT_EXE)
 	$(URT_EXE)

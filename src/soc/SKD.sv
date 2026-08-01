@@ -14,6 +14,10 @@ module SKD #(
     output logic out_valid,
     output T     out_data,
     input  logic out_ready
+`ifdef SIMU
+    , output logic trace_skd_valid
+    , output T     trace_skd_data
+`endif
 );
 
     T     reg_data;
@@ -29,6 +33,10 @@ module SKD #(
         in_ready      = !skd_valid_flu;
         out_valid     = reg_valid_flu;
         out_data      = reg_data;
+`ifdef SIMU
+        trace_skd_valid = skd_valid_flu;
+        trace_skd_data  = skd_data;
+`endif
     end
 
     always_ff @(posedge clk) begin

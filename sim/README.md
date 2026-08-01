@@ -103,10 +103,13 @@ the workload itself.
 
 ## Commit difftest
 
-With `SIMU=1`, `CPU` exposes five completion sources: `commit_bse` and
-`commit_ext` for BaseRAM/ExtRAM writes, `commit_urt` for UART writes,
-`commit_nul` for `FU_NUL`, and `commit_wbu` for WBU completions.  RAM/UART
-reads are reported by WBU after their response reaches writeback.
+With `SIMU=1`, `CPU` exposes source-specific completion signals.
+`commit_bse` and `commit_ext` report BaseRAM/ExtRAM writes, `commit_urt`
+reports UART writes, and `commit_wbu` reports WBU completions. RAM/UART reads
+are reported by WBU after their response reaches writeback. The `commit_nul`
+port is currently retained only as an inactive compatibility placeholder;
+instructions whose destination is `r0` still execute and complete through
+their normal ALU/MUL/BJU-to-WBU path.
 
 The testbench writes a ten-field commit record when `+COMMIT_TRACE=PATH` is
 present.  The emulator writes the same record format with
@@ -128,3 +131,51 @@ make -C emu
 python3 sim/compare_commit.py sim/build/fib.rtl.commit \
   emu/build/fib.emu.commit --window 32
 ```
+
+## Konata traces
+
+Both CPU testbenches accept `+KONATA_TRACE=PATH`. `KonataTrace.sv` samples the
+`Commit_t` attached to every pipeline register on every RTL clock. The trace
+therefore includes IFU's predicted `NPC`, ISU/FU stages, each explicit SKD
+buffer entry, the two internal MUL stages, SRAM/UART activity, and WBU. The
+ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UJ`, `UL`, `UB`,
+`UE`, and `UU`. The module letters mean IFU=`F`, ISU=`S`, ALU=`A`, BJU=`J`, MUL=`M`,
+LSU=`L`, BSE=`B`, EXT=`E`, URT=`U`, and WBU=`W`. Skid stages use
+`S + source + destination`: `SFS`, `SSJ`, `SJW`, `SSA`, `SAW`, `SSM`, `SMW`,
+`SSL`, and `SLW`. MUL's cycle stages are `UM0/UM1/UM2`. Normal FU-to-WBU
+registers use `R + source + W`: `RJW`, `RAW`, `RMW`, and `RLW`; only the
+WBU-to-ISU completion point uses `UW`. The extra skid entry is emitted as a separate `S**` stage;
+the normal SKD register is represented by its downstream unit stage. Empty cycles are
+encoded as one accumulated `C` delta, so long memory stalls do not produce one
+log line per cycle. A redirect retires all younger live instructions with
+`R ... 1` (flush), while physical completion uses `R ... 0`.
+
+RTL logging uses periodic cycle samples. By default `+KONATA_PERIOD=200000`
+records the first `+KONATA_SAMPLE=200` cycles in every 200000-cycle period.
+Instructions still in flight at a sample boundary receive a
+`sample=truncated` detail and are removed from that sample; the next sample
+reconstructs all currently visible pipeline entries from their `Commit_t`
+lanes. The `inst=xxxxxxxx` detail is immediately followed by a simple LA32R
+`asm=` disassembly. Unsupported words are shown as `.word 0x...`.
+
+The instruction-step emulator also accepts the corresponding
+`--konata-trace`, `--konata-start`, and `--konata-count` options. Its log is a
+functional reference trace; only the RTL testbench log represents physical
+cycle spacing and SKD occupancy. It emits register dependency `W` records, and
+an instruction writing `r0` is still present without becoming a dependency
+producer. Each emulator instruction carries a `model=functional-step` detail
+label so it cannot be mistaken for the RTL pipeline log.
+
+Generate matched supervisor-workload traces for all four tests:
+
+```
+make -C sim konata-all FREQ=225000000
+make -C emu konata-all
+```
+
+Override the RTL sampling cadence with `KONATA_PERIOD` and `KONATA_SAMPLE`.
+The emulator retains its independent instruction-count
+`KONATA_START`/`KONATA_COUNT` window because it has no RTL cycle model. Gzip
+logs are written to `sim/build/konata/*.rtl.konata.gz` and
+`emu/build/konata/*.emu.konata.gz`, both of which can be opened directly by
+Konata.

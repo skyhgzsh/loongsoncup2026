@@ -15,19 +15,19 @@ module supervisor_tb;
     logic Rx  = 1'b1;
     logic Tx;
 
-    logic      bse_valid;
-    addr_sub_t bse_addr;
-    logic      bse_wen;
-    data_t     bse_wdata;
-    strb_t     bse_strb;
-    data_t     bse_rdata;
+    tri  [31:0] base_ram_data;
+    wire [19:0] base_ram_addr;
+    wire [ 3:0] base_ram_be_n;
+    wire        base_ram_ce_n;
+    wire        base_ram_oe_n;
+    wire        base_ram_we_n;
 
-    logic      ext_valid;
-    addr_sub_t ext_addr;
-    logic      ext_wen;
-    data_t     ext_wdata;
-    strb_t     ext_strb;
-    data_t     ext_rdata;
+    tri  [31:0] ext_ram_data;
+    wire [19:0] ext_ram_addr;
+    wire [ 3:0] ext_ram_be_n;
+    wire        ext_ram_ce_n;
+    wire        ext_ram_oe_n;
+    wire        ext_ram_we_n;
 
     logic    commit_valid_bse;
     Commit_t commit_bse;
@@ -39,24 +39,27 @@ module supervisor_tb;
     Commit_t commit_nul;
     logic    commit_valid_wbu;
     Commit_t commit_wbu;
+    KonataLane_t konata_lanes [0:KONATA_LANE_COUNT-1];
+    logic        konata_flush_valid;
+    logic [31:0] konata_flush_cntr;
 
     CPU dut (
         .clk          (clk),
         .rst          (rst),
-        .BSE_RAM_valid(bse_valid),
-        .BSE_RAM_addr (bse_addr),
-        .BSE_RAM_wen  (bse_wen),
-        .BSE_RAM_wdata(bse_wdata),
-        .BSE_RAM_strb (bse_strb),
-        .BSE_RAM_rdata(bse_rdata),
-        .EXT_RAM_valid(ext_valid),
-        .EXT_RAM_addr (ext_addr),
-        .EXT_RAM_wen  (ext_wen),
-        .EXT_RAM_wdata(ext_wdata),
-        .EXT_RAM_strb (ext_strb),
-        .EXT_RAM_rdata(ext_rdata),
-        .Tx           (Tx),
-        .Rx           (Rx),
+        .base_ram_data(base_ram_data),
+        .base_ram_addr(base_ram_addr),
+        .base_ram_be_n(base_ram_be_n),
+        .base_ram_ce_n(base_ram_ce_n),
+        .base_ram_oe_n(base_ram_oe_n),
+        .base_ram_we_n(base_ram_we_n),
+        .ext_ram_data (ext_ram_data),
+        .ext_ram_addr (ext_ram_addr),
+        .ext_ram_be_n (ext_ram_be_n),
+        .ext_ram_ce_n (ext_ram_ce_n),
+        .ext_ram_oe_n (ext_ram_oe_n),
+        .ext_ram_we_n (ext_ram_we_n),
+        .txd          (Tx),
+        .rxd          (Rx),
         .commit_valid_bse(commit_valid_bse),
         .commit_bse      (commit_bse),
         .commit_valid_ext(commit_valid_ext),
@@ -66,27 +69,46 @@ module supervisor_tb;
         .commit_valid_nul(commit_valid_nul),
         .commit_nul      (commit_nul),
         .commit_valid_wbu(commit_valid_wbu),
-        .commit_wbu      (commit_wbu)
+        .commit_wbu      (commit_wbu),
+        .konata_lanes    (konata_lanes),
+        .konata_flush_valid(konata_flush_valid),
+        .konata_flush_cntr(konata_flush_cntr)
     );
 
-    sim_sram_model u_bse_mem (
-        .clk  (clk),
-        .valid(bse_valid),
-        .addr (bse_addr),
-        .wen  (bse_wen),
-        .wdata(bse_wdata),
-        .strb (bse_strb),
-        .rdata(bse_rdata)
+    KonataTrace u_konata_trace (
+        .clk,
+        .rst,
+        .lanes(konata_lanes),
+        .flush_valid(konata_flush_valid),
+        .flush_cntr(konata_flush_cntr),
+        .retire_valid_bse(commit_valid_bse),
+        .retire_bse(commit_bse),
+        .retire_valid_ext(commit_valid_ext),
+        .retire_ext(commit_ext),
+        .retire_valid_urt(commit_valid_urt),
+        .retire_urt(commit_urt),
+        .retire_valid_wbu(commit_valid_wbu),
+        .retire_wbu(commit_wbu)
     );
 
-    sim_sram_model u_ext_mem (
+    sim_board_sram_model u_bse_mem (
         .clk  (clk),
-        .valid(ext_valid),
-        .addr (ext_addr),
-        .wen  (ext_wen),
-        .wdata(ext_wdata),
-        .strb (ext_strb),
-        .rdata(ext_rdata)
+        .data (base_ram_data),
+        .addr (base_ram_addr),
+        .be_n (base_ram_be_n),
+        .ce_n (base_ram_ce_n),
+        .oe_n (base_ram_oe_n),
+        .we_n (base_ram_we_n)
+    );
+
+    sim_board_sram_model u_ext_mem (
+        .clk  (clk),
+        .data (ext_ram_data),
+        .addr (ext_ram_addr),
+        .be_n (ext_ram_be_n),
+        .ce_n (ext_ram_ce_n),
+        .oe_n (ext_ram_oe_n),
+        .we_n (ext_ram_we_n)
     );
 
     always #5 clk = ~clk;
@@ -161,7 +183,7 @@ module supervisor_tb;
         begin
             // Preserve the one-byte UART receiver contract: do not send the
             // next command byte until the shell has consumed the previous one.
-            while (dut.u_urt.rxd_data_ready !== 1'b0) @(posedge clk);
+            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b0) @(posedge clk);
             @(negedge clk);
             Rx = 1'b0;
             @(posedge clk);
@@ -173,8 +195,8 @@ module supervisor_tb;
             @(negedge clk);
             Rx = 1'b1;
             @(posedge clk);
-            while (dut.u_urt.rxd_data_ready !== 1'b1) @(posedge clk);
-            while (dut.u_urt.rxd_data_ready !== 1'b0) @(posedge clk);
+            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b1) @(posedge clk);
+            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b0) @(posedge clk);
         end
     endtask
 
@@ -185,7 +207,7 @@ module supervisor_tb;
             // Init enables Tx through the +3 control write immediately before
             // entering WELCOME/SHELL.  Waiting here avoids relying on an
             // implementation-specific FIFO reset behavior.
-            while (!dut.u_urt.tx_on_q) @(posedge clk);
+            while (!dut.u_LSU.uart_tx_on) @(posedge clk);
             repeat (64) @(posedge clk);
 
             fd = $fopen(path, "rb");
@@ -275,7 +297,6 @@ module supervisor_tb;
     int unsigned max_cycles = 10_000_000;
     string commit_trace_path;
     integer commit_trace_fd;
-
     task automatic write_commit(input Commit_t commit);
         if (commit_trace_fd != 0) begin
             $fdisplay(commit_trace_fd,
@@ -292,7 +313,6 @@ module supervisor_tb;
             if (commit_valid_bse) write_commit(commit_bse);
             if (commit_valid_ext) write_commit(commit_ext);
             if (commit_valid_urt) write_commit(commit_urt);
-            if (commit_valid_nul) write_commit(commit_nul);
         end
     end
 
@@ -359,6 +379,7 @@ module supervisor_tb;
 
         $display("[SIM] supervisor interval: %0d cycles (reset-to-stop %0d cycles, %0d TX bytes)",
                  timer_stop_cycle - timer_start_cycle, timer_stop_cycle, tx_byte_count);
+        @(negedge clk);
         if (commit_trace_fd != 0) $fclose(commit_trace_fd);
         $finish;
     end

@@ -32,7 +32,6 @@ module ALU (
             AluXor: ALU_WBU_data.data = ISU_ALU_data.src1 ^ ISU_ALU_data.src2;
             AluSll: ALU_WBU_data.data = ISU_ALU_data.src1 << ISU_ALU_data.src2[4:0];
             AluSrl: ALU_WBU_data.data = ISU_ALU_data.src1 >> ISU_ALU_data.src2[4:0];
-            default: ALU_WBU_data.data = '0;
         endcase
 
 `ifdef SIMU

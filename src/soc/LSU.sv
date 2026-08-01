@@ -29,6 +29,24 @@ module LSU (
     output WBU_t LSU_WBU_data,
     input  logic WBU_LSU_ready,
 
+`ifdef SIMU
+    // Physical completion points used by the simulation commit stream.
+    // RAM writes complete when the physical SRAM cycle finishes; RAM/UART
+    // reads are reported later through LSU_WBU.
+    output logic    commit_valid_bse,
+    output Commit_t commit_bse,
+    output logic    commit_valid_ext,
+    output Commit_t commit_ext,
+    output logic    commit_valid_urt,
+    output Commit_t commit_urt,
+    output logic    trace_bse_valid,
+    output Commit_t trace_bse_commit,
+    output logic    trace_ext_valid,
+    output Commit_t trace_ext_commit,
+    output logic    trace_urt_valid,
+    output Commit_t trace_urt_commit,
+`endif
+
     inout  wire [31:0] base_ram_data,
     output wire [19:0] base_ram_addr,
     output wire [ 3:0] base_ram_be_n,
@@ -115,6 +133,11 @@ module LSU (
     WBU_t      ext_isu_rsp_data;
     logic      ext_isu_rsp_ready;
 
+`ifdef SIMU
+    logic    bse_trace_store_done;
+    logic    ext_trace_store_done;
+`endif
+
     BSE u_BSE (
         .clk,
         .rst,
@@ -136,6 +159,11 @@ module LSU (
         .RAM_ISU_valid (bse_isu_rsp_valid),
         .RAM_ISU_data  (bse_isu_rsp_data),
         .ISU_RAM_ready (bse_isu_rsp_ready)
+`ifdef SIMU
+        ,.trace_isu_valid (trace_bse_valid)
+        ,.trace_store_done(bse_trace_store_done)
+        ,.trace_commit     (trace_bse_commit)
+`endif
     );
 
     EXT u_EXT (
@@ -159,6 +187,11 @@ module LSU (
         .RAM_ISU_valid (ext_isu_rsp_valid),
         .RAM_ISU_data  (ext_isu_rsp_data),
         .ISU_RAM_ready (ext_isu_rsp_ready)
+`ifdef SIMU
+        ,.trace_isu_valid (trace_ext_valid)
+        ,.trace_store_done(ext_trace_store_done)
+        ,.trace_commit     (trace_ext_commit)
+`endif
     );
 
     assign bse_ram_rdata = base_ram_data;
@@ -195,6 +228,35 @@ module LSU (
 
         LSU_IFU_ready = ifu_is_ext ? ext_ifu_req_ready : bse_ifu_req_ready;
     end
+
+`ifdef SIMU
+    always_comb begin
+        commit_valid_bse = 1'b0;
+        commit_bse       = '0;
+        commit_valid_ext = 1'b0;
+        commit_ext       = '0;
+        commit_valid_urt = 1'b0;
+        commit_urt       = '0;
+
+        // RAM stores complete at the end of the physical SRAM cycle. Reads
+        // retire later through WBU after their response has propagated back.
+        if (bse_trace_store_done) begin
+            commit_valid_bse = 1'b1;
+            commit_bse       = trace_bse_commit;
+        end
+        if (ext_trace_store_done) begin
+            commit_valid_ext = 1'b1;
+            commit_ext       = trace_ext_commit;
+        end
+        if (uart_req_fire && isu_is_store) begin
+            commit_valid_urt = 1'b1;
+            commit_urt       = ISU_LSU_data.Commit;
+        end
+
+        trace_urt_valid  = !rst && uart_rsp_valid;
+        trace_urt_commit = uart_rsp_data.Commit;
+    end
+`endif
 
     // IFU responses are ordered at this single mux.  A non-selected response
     // keeps valid asserted in its controller until the mux accepts it.

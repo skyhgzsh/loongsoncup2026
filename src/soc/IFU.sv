@@ -68,6 +68,9 @@ module IFU (
     tag_t PCU_tag;
     idx_t PCU_idx;
     off_t PCU_off;
+`ifdef SIMU
+    logic [31:0] PCU_cntr;
+`endif
 
     state_t ICU_state;
 
@@ -83,6 +86,9 @@ module IFU (
 
     tag_t  ICU_idxtag[LinePerCash-1:0];
     inst_t ICU_inst  [InstPerCash-1:0];
+`ifdef SIMU
+    data_t ICU_rawinst[InstPerCash-1:0];
+`endif
 
     //==========================================================================
     // ICU
@@ -107,6 +113,9 @@ module IFU (
     always_ff @(posedge clk) begin
         if (ICU_state == FILLING && LSU_IFU_valid && IFU_LSU_ready) begin
             ICU_inst[{ICU_idx, rsp_off}] <= inst_comp_out.inst_cmp;
+`ifdef SIMU
+            ICU_rawinst[{ICU_idx, rsp_off}] <= LSU_IFU_data.data;
+`endif
         end
     end
 
@@ -144,6 +153,16 @@ module IFU (
         IFU_ISU_data.src2_Rk_Im = ICU_inst_dec.src2_Rk_Im;
         out_shake               = IFU_ISU_valid && ISU_IFU_ready;
 
+`ifdef SIMU
+        // Keep the original 32-bit instruction for difftest/Konata while the
+        // compressed instruction remains the execution datapath encoding.
+        IFU_ISU_data.Commit      = '0;
+        IFU_ISU_data.Commit.cntr = PCU_cntr;
+        IFU_ISU_data.Commit.PC   = pc_ext({PCU_top, PCU_tag, PCU_idx, PCU_off});
+        IFU_ISU_data.Commit.inst = ICU_rawinst[{PCU_idx, PCU_off}];
+        IFU_ISU_data.Commit.NPC  = pc_ext(nxt_PC);
+`endif
+
         // BJU redirect changes the fetch PC, but does not interrupt an ICU refill.
         IFU_LSU_valid     = !rst && ICU_state == FILLING && !req_end;
         IFU_LSU_data.addr = {ICU_top, ICU_tag, ICU_idx, req_off};
@@ -161,18 +180,27 @@ module IFU (
             PCU_tag <= INIT_PC[TAG_H:TAG_L];
             PCU_idx <= INIT_PC[IDX_H:IDX_L];
             PCU_off <= INIT_PC[OFF_H:OFF_L];
+`ifdef SIMU
+            PCU_cntr <= '0;
+`endif
         end
         else if (bju_flush) begin
             PCU_top <= bju_PC[TOP_H:TOP_L];
             PCU_tag <= bju_PC[TAG_H:TAG_L];
             PCU_idx <= bju_PC[IDX_H:IDX_L];
             PCU_off <= bju_PC[OFF_H:OFF_L];
+`ifdef SIMU
+            PCU_cntr <= BJU_IFU_data.Commit.cntr;
+`endif
         end
         else if (out_shake) begin
             PCU_top <= nxt_PC[TOP_H:TOP_L];
             PCU_tag <= nxt_PC[TAG_H:TAG_L];
             PCU_idx <= nxt_PC[IDX_H:IDX_L];
             PCU_off <= nxt_PC[OFF_H:OFF_L];
+`ifdef SIMU
+            PCU_cntr <= PCU_cntr + 1'b1;
+`endif
         end
     end
 

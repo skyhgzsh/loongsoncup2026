@@ -250,6 +250,7 @@ Step cpu_step(const Core *core, const Mem *mem) {
     s.cls.is_bj = 1;
     break;
   case 0x14:
+    s.commit.data = core->PC + 4;
     s.commit.NPC = core->PC + offs26;
     s.cls.is_bj = 1;
     break;
@@ -260,31 +261,37 @@ Step cpu_step(const Core *core, const Mem *mem) {
     s.cls.is_bj = 1;
     break;
   case 0x16:
+    s.commit.data = core->PC + 4;
     if (v_rj == v_rd)
       s.commit.NPC = core->PC + offs16;
     s.cls.is_bj = 1;
     break;
   case 0x17:
+    s.commit.data = core->PC + 4;
     if (v_rj != v_rd)
       s.commit.NPC = core->PC + offs16;
     s.cls.is_bj = 1;
     break;
   case 0x18:
+    s.commit.data = core->PC + 4;
     if ((int32_t)v_rj < (int32_t)v_rd)
       s.commit.NPC = core->PC + offs16;
     s.cls.is_bj = 1;
     break;
   case 0x19:
+    s.commit.data = core->PC + 4;
     if ((int32_t)v_rj >= (int32_t)v_rd)
       s.commit.NPC = core->PC + offs16;
     s.cls.is_bj = 1;
     break;
   case 0x1A:
+    s.commit.data = core->PC + 4;
     if (v_rj < v_rd)
       s.commit.NPC = core->PC + offs16;
     s.cls.is_bj = 1;
     break;
   case 0x1B:
+    s.commit.data = core->PC + 4;
     if (v_rj >= v_rd)
       s.commit.NPC = core->PC + offs16;
     s.cls.is_bj = 1;
@@ -331,11 +338,149 @@ static void write_commit(FILE *trace, const Commit *commit) {
           commit->data, commit->rd);
 }
 
+// Recover the architectural source registers from the original 32-bit
+// instruction.  This is only metadata for Konata dependency arrows; execution
+// itself already happened in cpu_step().
+static void source_regs(uint32_t insn, uint8_t *src1, uint8_t *src2,
+                        uint8_t *src1_valid, uint8_t *src2_valid) {
+  uint32_t op = (insn >> 26) & 0x3F;
+  uint32_t sb = (insn >> 22) & 0x0F;
+  uint8_t rj = (uint8_t)((insn >> 5) & 0x1F);
+  uint8_t rd = (uint8_t)(insn & 0x1F);
+  uint8_t rk = (uint8_t)((insn >> 10) & 0x1F);
+
+  *src1 = 0;
+  *src2 = 0;
+  *src1_valid = 0;
+  *src2_valid = 0;
+
+  switch (op) {
+  case 0x00:
+    switch (sb) {
+    case 0x00:
+      // CPUCFG uses rk=27 as a fixed discriminator and reads only rj.
+      *src1 = rj;
+      *src1_valid = 1;
+      if (((insn >> 15) & 0x7F) != 0x00 || rk != 0x1B) {
+        *src2 = rk;
+        *src2_valid = 1;
+      }
+      break;
+    case 0x01:
+    case 0x08:
+    case 0x09:
+    case 0x0A:
+    case 0x0D:
+    case 0x0E:
+    case 0x0F:
+      *src1 = rj;
+      *src1_valid = 1;
+      break;
+    default:
+      break;
+    }
+    break;
+  case 0x0A:
+    *src1 = rj;
+    *src1_valid = 1;
+    if (sb == 0x04 || sb == 0x05 || sb == 0x06) {
+      *src2 = rd;
+      *src2_valid = 1;
+    }
+    break;
+  case 0x13:
+    *src1 = rj;
+    *src1_valid = 1;
+    break;
+  case 0x16:
+  case 0x17:
+  case 0x18:
+  case 0x19:
+  case 0x1A:
+  case 0x1B:
+    *src1 = rj;
+    *src2 = rd;
+    *src1_valid = 1;
+    *src2_valid = 1;
+    break;
+  default:
+    break;
+  }
+}
+
+static const char *konata_stage(const Step *step) {
+  if (step->cls.is_load || step->cls.is_store)
+    return "LSU_X";
+  if (step->cls.is_mul)
+    return "MUL_X";
+  if (step->cls.is_bj)
+    return "BJU_X";
+  if (step->cls.is_alu)
+    return "ALU_X";
+  return "OTHER_X";
+}
+
+void konata_trace_init(KonataTrace *trace, FILE *file, uint32_t start_cntr,
+                       uint32_t count) {
+  *trace = (KonataTrace){0};
+  trace->file = file;
+  trace->start_cntr = start_cntr;
+  trace->count = count;
+  if (file) {
+    fprintf(file, "Kanata\t0004\n");
+    fprintf(file, "C=\t0\n");
+  }
+}
+
+static void konata_trace_write_step(KonataTrace *trace, const Step *step) {
+  if (!trace || !trace->file)
+    return;
+  if (step->commit.cntr < trace->start_cntr ||
+      (trace->count != 0 &&
+       step->commit.cntr - trace->start_cntr >= trace->count))
+    return;
+
+  uint32_t id = trace->next_id++;
+  uint8_t src1, src2, src1_valid, src2_valid;
+  source_regs(step->commit.inst, &src1, &src2, &src1_valid, &src2_valid);
+
+  fprintf(trace->file, "I\t%u\t%u\t0\n", id, step->commit.cntr);
+  fprintf(trace->file,
+          "L\t%u\t0\tPC=%08x inst=%08x NPC=%08x rd=%u data=%08x addr=%08x len=%u wen=%u\n",
+          id, step->commit.PC, step->commit.inst, step->commit.NPC,
+          step->commit.rd, step->commit.data, step->commit.addr,
+          step->commit.strb, step->commit.wen);
+  fprintf(trace->file,
+          "L\t%u\t1\tmodel=functional-step; RTL pipeline stages are unavailable\n",
+          id);
+  fprintf(trace->file, "S\t%u\t0\tF\n", id);
+
+  if (src1_valid && src1 != 0 && trace->producer_valid[src1])
+    fprintf(trace->file, "W\t%u\t%u\t0\n", id, trace->producer[src1]);
+  if (src2_valid && src2 != 0 && trace->producer_valid[src2] &&
+      (!src1_valid || src1 != src2))
+    fprintf(trace->file, "W\t%u\t%u\t0\n", id, trace->producer[src2]);
+
+  fprintf(trace->file, "C\t1\n");
+  fprintf(trace->file, "S\t%u\t0\t%s\n", id, konata_stage(step));
+  fprintf(trace->file, "C\t1\n");
+  fprintf(trace->file, "E\t%u\t0\t%s\n", id, konata_stage(step));
+  fprintf(trace->file, "R\t%u\t%u\t0\n", id, id);
+
+  // r0 instructions are still traced and retire normally. They simply cannot
+  // become a producer for a later register dependency.
+  if (step->commit.rd != 0) {
+    trace->producer_valid[step->commit.rd] = 1;
+    trace->producer[step->commit.rd] = id;
+  }
+}
+
 void main_loop(Core *core, Mem *mem, Perf *perf, Check *check,
-               FILE *commit_trace) {
+               FILE *commit_trace, KonataTrace *konata_trace) {
   while (check->stage == RUN) {
     Step s = cpu_step(core, mem);
     write_commit(commit_trace, &s.commit);
+    konata_trace_write_step(konata_trace, &s);
     cpu_perf(perf, &s.cls);
     cpu_apply(core, mem, perf, check, &s);
     if (check->stage == RUN && core->cntr >= check->max_cycles)

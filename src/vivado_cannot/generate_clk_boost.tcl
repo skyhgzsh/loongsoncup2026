@@ -45,7 +45,9 @@ set_property -dict [list \
     CONFIG.LOCKED_PORT {locked} \
 ] [get_ips clk_boost]
 
-generate_target all [get_ips clk_boost]
+# Keep only the IP configuration in the source tree. The standard project flow
+# generates output products in its IP run; pre-generating them here makes the
+# recursive RTL scan treat clk_wiz implementation files as design sources.
 
 puts "Generated clk_boost IP at $ip_dir"
 puts "Requested output frequency: ${freq_mhz} MHz"

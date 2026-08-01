@@ -96,6 +96,12 @@ module ISU (
     data_t bju_data_src;
     data_t imm;
 
+`ifdef SIMU
+    // Architectural metadata follows the instruction through every execution
+    // path.  The result-producing unit updates data; LSU updates memory fields.
+    Commit_t Commit;
+`endif
+
     always_comb begin
         BJU_IFU_data = '0;
         ISU_BJU_data = '0;
@@ -108,6 +114,11 @@ module ISU (
         rs1  = IFU_ISU_data.rs1;
         rs2  = IFU_ISU_data.rs2;
         rd   = IFU_ISU_data.rd;
+
+`ifdef SIMU
+        Commit    = IFU_ISU_data.Commit;
+        Commit.rd = rd;
+`endif
 
         src2_Rk_Im = IFU_ISU_data.src2_Rk_Im;
 
@@ -175,6 +186,15 @@ module ISU (
             end
         endcase
 
+`ifdef SIMU
+        // For a redirected control transfer, NPC is the resolved target.  For
+        // all other instructions IFU already supplied the predicted/sequential
+        // architectural next PC.
+        if (bju_flush) begin
+            Commit.NPC = pc_ext(bju_PC_src + bju_PC_add);
+        end
+`endif
+
         GR_rs1_valid = rs1 == 0 ? 1 : (ISU_GPR_state[rs1] == WBU_GPR_state[rs1]);
         GR_rs2_valid = rs2 == 0 ? 1 : (ISU_GPR_state[rs2] == WBU_GPR_state[rs2]);
         GR_rd_ready  = rd == 0 ? 1 : (ISU_GPR_state[rd] == WBU_GPR_state[rd]);
@@ -218,9 +238,29 @@ module ISU (
         ISU_LSU_data.data  = Rsrc2;
         ISU_LSU_data.gr    = rd;
 
+`ifdef SIMU
+        if (Fu == FuLsu) begin
+            Commit.addr = Rsrc1 + imm;
+            Commit.len  = OpSub[1] ? 3'd4 : 3'd1;
+            Commit.wen  = OpSub[2];
+            Commit.sign = OpSub == LsuLdB;
+            Commit.data = Rsrc2;
+        end
+
+        ISU_BJU_data.Commit = Commit;
+        ISU_ALU_data.Commit = Commit;
+        ISU_MUL_data.Commit = Commit;
+        ISU_LSU_data.Commit = Commit;
+`endif
+
         BJU_IFU_valid      = bju_flush && out_shake;
         BJU_IFU_data.PCsrc = bju_PC_src;
         BJU_IFU_data.PCadd = bju_PC_add;
+`ifdef SIMU
+        BJU_IFU_data.Commit      = '0;
+        BJU_IFU_data.Commit.cntr = Commit.cntr + 1'b1;
+        BJU_IFU_data.Commit.PC   = pc_ext(bju_PC_src + bju_PC_add);
+`endif
     end
 
     always_ff @(posedge clk) begin

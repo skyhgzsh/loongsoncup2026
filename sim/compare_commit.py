@@ -60,6 +60,12 @@ def format_commit(commit: Commit) -> str:
 def compare_one(expected: Commit, actual: Commit, expected_path: Path,
                 actual_path: Path) -> None:
     for name, want, got in zip(FIELD_NAMES, expected.values, actual.values):
+        # A load/ALU/branch with rd==0 has no architectural register result;
+        # its transient execution data is intentionally not part of the
+        # comparison. Store data remains checked because it is the memory
+        # write payload, not a register result.
+        if name == "data" and expected.values[9] == 0 and expected.values[6] == 0:
+            continue
         if want != got:
             raise AssertionError(
                 f"commit cntr {expected.cntr} mismatch in {name}: "

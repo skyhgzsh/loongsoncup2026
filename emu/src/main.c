@@ -11,7 +11,12 @@ static Check check;
 
 int main(int argc, char **argv) {
   FILE *commit_trace = NULL;
+  FILE *konata_file = NULL;
+  KonataTrace konata_trace;
+  KonataTrace *konata_trace_ptr = NULL;
   uint32_t max_cycles_override = 0;
+  uint32_t konata_start = 0;
+  uint32_t konata_count = 0;
   for (int arg = 2; arg < argc; arg++) {
     if (!strcmp(argv[arg], "--commit-trace") && arg + 1 < argc) {
       commit_trace = fopen(argv[++arg], "w");
@@ -19,19 +24,38 @@ int main(int argc, char **argv) {
         perror(argv[arg]);
         return 1;
       }
+    } else if (!strcmp(argv[arg], "--konata-trace") && arg + 1 < argc) {
+      konata_file = fopen(argv[++arg], "w");
+      if (!konata_file) {
+        perror(argv[arg]);
+        if (commit_trace) fclose(commit_trace);
+        return 1;
+      }
     } else if (!strcmp(argv[arg], "--max-cycles") && arg + 1 < argc) {
       max_cycles_override = (uint32_t)strtoul(argv[++arg], NULL, 0);
+    } else if (!strcmp(argv[arg], "--konata-start") && arg + 1 < argc) {
+      konata_start = (uint32_t)strtoul(argv[++arg], NULL, 0);
+    } else if (!strcmp(argv[arg], "--konata-count") && arg + 1 < argc) {
+      konata_count = (uint32_t)strtoul(argv[++arg], NULL, 0);
     } else {
       fprintf(stderr, "Usage: %s <test.test> [--max-cycles N] "
-                      "[--commit-trace PATH]\n", argv[0]);
+                      "[--commit-trace PATH] [--konata-trace PATH] "
+                      "[--konata-start N] [--konata-count N]\n", argv[0]);
       return 1;
     }
   }
 
   if (argc < 2) {
     fprintf(stderr, "Usage: %s <test.test> [--max-cycles N] "
-                    "[--commit-trace PATH]\n", argv[0]);
+                    "[--commit-trace PATH] [--konata-trace PATH] "
+                    "[--konata-start N] [--konata-count N]\n", argv[0]);
     return 1;
+  }
+
+  if (konata_file) {
+    konata_trace_init(&konata_trace, konata_file, konata_start, konata_count);
+    konata_trace_ptr = &konata_trace;
+    printf("[emu] Konata model = functional instruction-step; use sim/build/konata for RTL pipeline\n");
   }
 
   parse_test(argv[1], &mem, &check);
@@ -49,8 +73,9 @@ int main(int argc, char **argv) {
          check.check_len ? check_path : "(none)", check.check_len);
   printf("[emu] check_addr = 0x%08X\n", check.check_addr);
 
-  main_loop(&core, &mem, &perf, &check, commit_trace);
+  main_loop(&core, &mem, &perf, &check, commit_trace, konata_trace_ptr);
   if (commit_trace) fclose(commit_trace);
+  if (konata_file) fclose(konata_file);
 
   printf("[emu] stage  = %d\n", check.stage);
   printf("[emu] cntr   = %u\n", core.cntr);

@@ -76,11 +76,25 @@ typedef struct {
   Class cls;
 } Step;
 
+// -- Kanata/Konata trace writer -----------------------------
+// The ordinary commit trace remains a separate ten-field stream used by the
+// 32-entry difftest window. This state is only used when --konata-trace is set.
+typedef struct {
+  FILE *file;
+  uint32_t next_id;
+  uint32_t start_cntr;
+  uint32_t count;
+  uint32_t producer[32];
+  uint8_t producer_valid[32];
+} KonataTrace;
+
 // -- API ----------------------------------------------------
 Step cpu_step(const Core *core, const Mem *mem);
 void cpu_apply(Core *core, Mem *mem, Perf *perf, Check *check, const Step *s);
 void cpu_perf(Perf *perf, const Class *cls);
 void main_loop(Core *core, Mem *mem, Perf *perf, Check *check,
-               FILE *commit_trace);
+               FILE *commit_trace, KonataTrace *konata_trace);
+void konata_trace_init(KonataTrace *trace, FILE *file, uint32_t start_cntr,
+                       uint32_t count);
 void check_mem(const Mem *mem, const Check *check);
 #endif
