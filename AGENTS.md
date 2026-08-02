@@ -87,7 +87,8 @@ ALU=`A`、BJU=`J`、MUL=`M`、LSU=`L`、BSE=`B`、EXT=`E`、URT=`U`、WBU=`W`，
 对应 `UF/US/UA/UJ/UL/UB/UE/UU`，多拍乘法使用 `UM0/UM1/UM2`。skid 阶段采用
 `S + 源模块字 + 目的模块字`，当前为 `SFS/SSJ/SJW/SSA/SAW/SSM/SMW/SSL/SLW`。
 FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即 `RJW/RAW/RMW/RLW`；
-只有 WBU 到 ISU 的完成点使用 `UW`：
+WBU 到 ISU 的完成点使用 `UW`。如果同一拍同时观察到 `UW` 和对应的 `R*W`，
+汇总器按阶段优先级保留 `UW`，因此日志中的 `UW` 覆盖该拍的 register 阶段：
 
 - `I`/`L type=0` 使用 IFU 的 PC、原始指令和预测 NPC 建立操作；
 - IFU、ISU、BJU、ALU、MUL、LSU、BSE/EXT/URT、WBU 及所有额外 skid 项均可形成上述阶段；
@@ -96,8 +97,9 @@ FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即 `RJW/RAW/RMW/R
 - 每 `KONATA_PERIOD` 个 CPU 周期采集开头 `KONATA_SAMPLE` 个周期，默认每 200000
   周期采集 200 周期；样本末尾仍在途的操作会标记 `sample=truncated` 后关闭，下个
   样本从当前 Commit lane 重建；
-- `L type=0` 中原始 `inst=xxxxxxxx` 后附带当前 RTL 支持指令子集的 `asm=` 简单
-  汇编译码，未知编码保留为 `.word 0x...`；空闲和未采样周期折叠为 `C` 增量；
+- `L type=0` 先输出 `asm=...`，随后输出 `PC`、原始 `inst=xxxxxxxx` 和预测
+  `pred_NPC`；译码仅覆盖当前 RTL 支持的 LA32R 子集，未知编码保留为
+  `.word 0x...`；空闲和未采样周期折叠为 `C` 增量；
 - 输出默认位于 `sim/build/konata/`，该目录被忽略，不应提交 gzip 日志或 Verilator
   中间文件。
 
@@ -144,11 +146,11 @@ python3 flow/check_timing.py <timing-summary.rpt>
 
 ## `sim/` Verilator 仿真子项目
 
-默认 `SIMU=1`、`FREQ=225000000`。常用命令：
+默认 `SIMU=1`、`FREQ=230000000`。常用命令：
 
 ```bash
 make -C sim lint
-make -C sim fib FREQ=225000000
+make -C sim fib FREQ=230000000
 make -C sim run ARGS="+BSE_HEX=build/fib.mem +CYCLES=10000 +CHECK_FIB"
 make -C sim supervisor-stream
 make -C sim supervisor-mixed
@@ -168,10 +170,10 @@ commit 对照：
 - `python3 sim/compare_commit.py <rtl> <emu> --window 32` 按 `cntr` 在 32 项环形
   窗口内比较，窗口外或乱序提交会报错。
 
-生成四项 RTL Konata 日志：
+生成四项 RTL Konata 日志（默认 230 MHz 仿真配置）：
 
 ```bash
-make -C sim konata-all FREQ25000000
+make -C sim konata-all FREQ=230000000
 ```
 
 这会执行 `konata-stream`、`konata-mixed`、`konata-matrix`、`konata-crypto`，并生成

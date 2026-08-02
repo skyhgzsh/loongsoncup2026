@@ -143,8 +143,10 @@ ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UJ`, `UL`, `UB`,
 LSU=`L`, BSE=`B`, EXT=`E`, URT=`U`, and WBU=`W`. Skid stages use
 `S + source + destination`: `SFS`, `SSJ`, `SJW`, `SSA`, `SAW`, `SSM`, `SMW`,
 `SSL`, and `SLW`. MUL's cycle stages are `UM0/UM1/UM2`. Normal FU-to-WBU
-registers use `R + source + W`: `RJW`, `RAW`, `RMW`, and `RLW`; only the
-WBU-to-ISU completion point uses `UW`. The extra skid entry is emitted as a separate `S**` stage;
+registers use `R + source + W`: `RJW`, `RAW`, `RMW`, and `RLW`; the
+WBU-to-ISU completion point uses `UW`. When `UW` and an `R*W` lane are visible
+in the same cycle, the aggregator keeps `UW`, so `UW` covers the register
+stage for that cycle. The extra skid entry is emitted as a separate `S**` stage;
 the normal SKD register is represented by its downstream unit stage. Empty cycles are
 encoded as one accumulated `C` delta, so long memory stalls do not produce one
 log line per cycle. A redirect retires all younger live instructions with
@@ -155,8 +157,9 @@ records the first `+KONATA_SAMPLE=200` cycles in every 200000-cycle period.
 Instructions still in flight at a sample boundary receive a
 `sample=truncated` detail and are removed from that sample; the next sample
 reconstructs all currently visible pipeline entries from their `Commit_t`
-lanes. The `inst=xxxxxxxx` detail is immediately followed by a simple LA32R
-`asm=` disassembly. Unsupported words are shown as `.word 0x...`.
+lanes. The simple LA32R `asm=` disassembly is emitted first, followed by `PC`,
+the raw `inst=xxxxxxxx`, and predicted `pred_NPC`. Unsupported words are shown
+as `.word 0x...`.
 
 The instruction-step emulator also accepts the corresponding
 `--konata-trace`, `--konata-start`, and `--konata-count` options. Its log is a
@@ -169,7 +172,7 @@ label so it cannot be mistaken for the RTL pipeline log.
 Generate matched supervisor-workload traces for all four tests:
 
 ```
-make -C sim konata-all FREQ=225000000
+make -C sim konata-all FREQ=230000000
 make -C emu konata-all
 ```
 
