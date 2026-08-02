@@ -172,7 +172,7 @@ package CFG;
         Commit_t      Commit;
     } KonataLane_t;
 
-    localparam int KONATA_LANE_COUNT = 19;
+    localparam int KONATA_LANE_COUNT = 29;
 `endif
 
 endpackage

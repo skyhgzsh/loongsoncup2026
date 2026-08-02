@@ -148,9 +148,10 @@ buffer entry, the two internal MUL stages, SRAM/UART activity, and WBU. The
 ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UL`, `UB`, `UE`,
 and `UU`. The module letters mean IFU=`F`, ISU=`S`, ALU=`A`, MUL=`M`,
 LSU=`L`, BSE=`B`, EXT=`E`, URT=`U`, and WBU=`W`. Skid stages use
-`S + source + destination`: `SFS`, `SSA`, `SSM`, `SSL`, and `SWS`. The WBU-to-ISU
-skid is represented by `SWS`; there is no direct FU-to-WBU skid.
-buffer between an execution unit and WBU; those direct paths use the normal
+`S + source + destination`: `SFS`, `SSA`, `SSM`, `SSL`, and `SWS`. The
+12-entry ISU-to-LSU RBF exposes its head as `UL` and up to 11 waiting entries
+as independent `SSL` lanes. The WBU-to-ISU skid is represented by `SWS`;
+there is no direct FU-to-WBU skid buffer, so those paths use the normal
 `RAW/RMW/RLW` register stages. MUL's cycle stages are `UM0/UM1/UM2`. Normal FU-to-WBU registers use
 `R + source + W`: `RAW`, `RMW`, and `RLW`; the
 WBU-to-ISU completion point uses `UW`. When `UW` and an `R*W` lane are visible

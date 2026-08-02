@@ -24,6 +24,7 @@ RAM_FREQ ?= 65000000
 CONFIG_TAG := f$(FREQ)_sim$(SIMU)_trace$(TRACE)
 OBJ_DIR := $(BUILD_DIR)/obj_$(CONFIG_TAG)
 URT_OBJ_DIR := $(BUILD_DIR)/urt_obj_$(CONFIG_TAG)
+RBF_OBJ_DIR := $(BUILD_DIR)/rbf_obj
 SUP_OBJ_DIR := $(BUILD_DIR)/supervisor_obj_$(CONFIG_TAG)
 ISA_AUDIT_OBJ_DIR := $(BUILD_DIR)/isa_decode_audit_obj
 CCACHE_DIR ?= $(abspath $(BUILD_DIR)/ccache)
@@ -51,6 +52,7 @@ TB_SRCS := tb_cpu.sv sram_model.sv KonataTrace.sv
 RTL_SRCS := $(foreach f,$(shell sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$$/d' $(RTL_DIR)/filelist.f),$(RTL_DIR)/$(f))
 SIM_EXE := $(OBJ_DIR)/Vcpu_tb
 URT_EXE := $(URT_OBJ_DIR)/Vlsu_direct_tb
+RBF_EXE := $(RBF_OBJ_DIR)/Vrbf_tb
 SUP_EXE := $(SUP_OBJ_DIR)/Vsupervisor_tb
 ISA_AUDIT_EXE := $(ISA_AUDIT_OBJ_DIR)/Visa_decode_audit
 
@@ -117,7 +119,7 @@ KONATA_PERIOD ?= 200000
 KONATA_SAMPLE ?= 200
 KONATA_ARGS = +KONATA_PERIOD=$(KONATA_PERIOD) +KONATA_SAMPLE=$(KONATA_SAMPLE)
 
-.PHONY: all lint isa-decode-audit run fib stream matrix mixed crypto uart \
+.PHONY: all lint rbf isa-decode-audit run fib stream matrix mixed crypto uart \
 	supervisor-build supervisor-run supervisor-stream supervisor-mixed \
 	supervisor-matrix supervisor-crypto supervisor-all \
 	konata-stream konata-mixed konata-matrix konata-crypto konata-all clean
@@ -127,6 +129,14 @@ all: run
 lint:
 	$(VERILATOR) --lint-only --sv $(WARN_FLAGS) $(DEFINES) \
 		-I$(RTL_DIR) -f $(RTL_DIR)/filelist.f --top-module CPU
+
+$(RBF_EXE): tb_rbf.sv $(RTL_DIR)/RBF.sv
+	mkdir -p $(BUILD_DIR) $(RBF_OBJ_DIR) $(CCACHE_DIR)
+	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) --binary --timing --sv $(WARN_FLAGS) \
+		$(RTL_DIR)/RBF.sv tb_rbf.sv --top-module rbf_tb --Mdir $(RBF_OBJ_DIR)
+
+rbf: $(RBF_EXE)
+	$(RBF_EXE)
 
 $(ISA_AUDIT_EXE): isa_decode_audit.sv $(RTL_DIR)/ISA.svh $(RTL_DIR)/CFG.svh
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)

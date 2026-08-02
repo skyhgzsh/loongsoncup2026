@@ -137,8 +137,8 @@ module CPU (
     ISU_ALU_t isu_alu_skd_data;
     logic     isu_mul_skd_valid;
     ISU_MUL_t isu_mul_skd_data;
-    logic     isu_lsu_skd_valid;
-    ISU_LSU_t isu_lsu_skd_data;
+    logic     isu_lsu_rbf_skd_valid [0:11];
+    ISU_LSU_t isu_lsu_rbf_skd_data [0:11];
 
     logic    mul_s0_trace_valid;
     Commit_t mul_s0_trace_commit;
@@ -211,7 +211,7 @@ module CPU (
 `endif
     );
 
-    SKD #(.T(ISU_LSU_t)) u_skd_isu_lsu (
+    RBF #(.T(ISU_LSU_t), .ITEMS(12)) u_rbf_isu_lsu (
         .clk,
         .rst,
         .flu      (1'b0),
@@ -222,8 +222,8 @@ module CPU (
         .out_data (ISU_LSU_data),
         .out_ready(LSU_ISU_ready)
 `ifdef SIMU
-        ,.trace_skd_valid(isu_lsu_skd_valid)
-        ,.trace_skd_data (isu_lsu_skd_data)
+        ,.trace_skd_valid(isu_lsu_rbf_skd_valid)
+        ,.trace_skd_data (isu_lsu_rbf_skd_data)
 `endif
     );
 
@@ -447,26 +447,31 @@ module CPU (
                              mul_s1_trace_commit};
         konata_lanes[9] = '{ISU_LSU_valid, KonataLSU,
                              ISU_LSU_data.Commit};
-        konata_lanes[10] = '{isu_lsu_skd_valid, KonataSKD_ISU_LSU,
-                             isu_lsu_skd_data.Commit};
-        konata_lanes[11] = '{trace_bse_valid, KonataBSE,
+        // RBF entries after its visible head are all waiting in the ring.
+        // Expose each one as an independent skid lane for Konata.
+        for (int i = 1; i < 12; i = i + 1) begin
+            konata_lanes[9 + i] = '{isu_lsu_rbf_skd_valid[i],
+                                    KonataSKD_ISU_LSU,
+                                    isu_lsu_rbf_skd_data[i].Commit};
+        end
+        konata_lanes[21] = '{trace_bse_valid, KonataBSE,
                              trace_bse_commit};
-        konata_lanes[12] = '{trace_ext_valid, KonataEXT,
+        konata_lanes[22] = '{trace_ext_valid, KonataEXT,
                              trace_ext_commit};
-        konata_lanes[13] = '{trace_urt_valid, KonataURT,
+        konata_lanes[23] = '{trace_urt_valid, KonataURT,
                              trace_urt_commit};
 
-        konata_lanes[14] = '{alu_wbu_raw_valid, KonataREG_ALU_WBU,
+        konata_lanes[24] = '{alu_wbu_raw_valid, KonataREG_ALU_WBU,
                              alu_wbu_raw_data.Commit};
-        konata_lanes[15] = '{mul_wbu_raw_valid, KonataREG_MUL_WBU,
+        konata_lanes[25] = '{mul_wbu_raw_valid, KonataREG_MUL_WBU,
                              mul_wbu_raw_data.Commit};
-        konata_lanes[16] = '{lsu_wbu_raw_valid, KonataREG_LSU_WBU,
+        konata_lanes[26] = '{lsu_wbu_raw_valid, KonataREG_LSU_WBU,
                              lsu_wbu_raw_data.Commit};
         // WBU's architectural output is distinct from the three FU-to-WBU
         // register entries above.  Keep it visible as the UW stage.
-        konata_lanes[17] = '{wbu_isu_skd_valid, KonataSKD_WBU_ISU,
+        konata_lanes[27] = '{wbu_isu_skd_valid, KonataSKD_WBU_ISU,
                              wbu_isu_skd_data.Commit};
-        konata_lanes[18] = '{wbu_isu_valid, KonataWBU,
+        konata_lanes[28] = '{wbu_isu_valid, KonataWBU,
                              wbu_isu_data.Commit};
     end
 `endif

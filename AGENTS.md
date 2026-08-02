@@ -38,7 +38,7 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 ### 公共包和文件清单
 
 - `CFG.svh`：时钟、地址空间、RAM/UART 常量、压缩 PC 类型，以及 `SIMU` 下的
-`Commit_t`、Konata 阶段和 19 个观察 lane 定义。
+`Commit_t`、Konata 阶段和 29 个观察 lane 定义。
 - `BUS.svh`：IFU、ISU、各功能单元、LSU 和 WBU 之间的结构化 valid/ready 数据接口。
 - `ISA.svh`：LA32R 指令字段、分类、立即数和预译码函数。
 - `filelist.f`：Vivado/Verilator 使用的 RTL 顺序。新增可综合模块要加入此文件。
@@ -47,8 +47,9 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 
 - `thinpad_top.v`：板级唯一顶层，连接 50 MHz 时钟、复位、BaseRAM、ExtRAM 和 UART。
   `SIMU` 下只增加 debug/commit/Konata 线网，不改变板级端口。
-- `CPU.sv`：连接 IFU、ISU、ALU/MUL/LSU 三个执行通道、WBU 以及所有 SKD；`SIMU` 下输出
-  BSE/EXT/URT/WBU commit 和每拍的 `konata_lanes`、redirect counter。
+- `CPU.sv`：连接 IFU、ISU、ALU/MUL/LSU 三个执行通道、WBU、所有 SKD 以及
+  ISU 到 LSU 的 12 项 RBF；`SIMU` 下输出 BSE/EXT/URT/WBU commit 和每拍的
+  `konata_lanes`、redirect counter。
 - `IFU.sv`：两行指令缓存和 refill 请求，按照预测 PC 发射指令；`Commit.cntr` 从
   0 开始递增，`Commit.NPC` 保存预测下一条 PC。收到 ISU 的 `FuBju` redirect 时，采用传入的
   下一条 PC 和 counter，并清除 IFU 到 ISU 的错误路径缓冲。
@@ -57,6 +58,9 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
   与 `JIRL` 的 `PC+4` 链接值统一走 ALU。
 - `SKD.sv`：两项 elastic buffer。`reg` 项在观察中属于它连接的下游流水级，额外
   的 skid 项以 `*_SKD` 阶段记录；flush 同时丢弃两项。
+- `RBF.sv`：项数可配置的环形 valid/ready FIFO。硬件状态仅使用读写指针和
+  `maybe_full`；指针相等时由 `maybe_full` 区分满空，同时入出时将其清零。当前
+  `CPU.sv` 用 12 项实例替代原 ISU 到 LSU 的 SKD。
 - `ALU.sv`：加减、比较、逻辑和移位；同时承接 `FuBju` 的执行结果与 `JIRL`
   链接值，结果携带原 Commit 进入 WBU。仓库不再含独立 BJU 执行模块。
 - `MUL.sv`：乘法的 s0、s1 两个内部寄存器阶段以及 WBU 输出；Konata 分别记录
@@ -82,11 +86,12 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 `addr/len/wen/sign`、结果 `data` 和目的寄存器 `rd` 组成。所有流水寄存器都应携带
 同一 Commit，结果产生单元只更新 `data`，LSU 只更新访存字段。
 
-`sim/KonataTrace.sv` 在每个有效仿真时钟采样 CPU 暴露的 19 个 lane，生成 Kanata v4
+`sim/KonataTrace.sv` 在每个有效仿真时钟采样 CPU 暴露的 29 个 lane，生成 Kanata v4
 日志。普通单拍单元采用 `U + 模块字`：IFU=`F`、ISU=`S`、
 ALU=`A`、MUL=`M`、LSU=`L`、BSE=`B`、EXT=`E`、URT=`U`、WBU=`W`，
 对应 `UF/US/UA/UL/UB/UE/UU`，多拍乘法使用 `UM0/UM1/UM2`。skid 阶段采用
-`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SSL/SWS`；功能单元到 WBU
+`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SSL/SWS`；ISU 到 LSU 的
+RBF 头项记为 `UL`，其余最多 11 个等待项分别用独立 lane 记录为 `SSL`。功能单元到 WBU
 之间不再插入 skid buffer，直接记录 `RAW/RMW/RLW` register 阶段。
 FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即 `RAW/RMW/RLW`；
 WBU 到 ISU 的完成点使用 `UW`。如果同一拍同时观察到 `UW` 和对应的 `R*W`，
