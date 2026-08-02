@@ -144,15 +144,16 @@ python3 sim/compare_commit.py sim/build/fib.rtl.commit \
 Both CPU testbenches accept `+KONATA_TRACE=PATH`. `KonataTrace.sv` samples the
 `Commit_t` attached to every pipeline register on every RTL clock. The trace
 therefore includes IFU's predicted `NPC`, ISU/FU stages, each explicit SKD
-buffer entry, the two internal MUL stages, SRAM/UART activity, and WBU. The
-ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UL`, `UB`, `UE`,
-and `UU`. The module letters mean IFU=`F`, ISU=`S`, ALU=`A`, MUL=`M`,
-LSU=`L`, BSE=`B`, EXT=`E`, URT=`U`, and WBU=`W`. Skid stages use
-`S + source + destination`: `SFS`, `SSA`, `SSM`, `SSL`, and `SWS`. The WBU-to-ISU
+buffer entry, the two internal MUL stages, direct BSE/EXT/URT activity, and
+WBU. The ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UB`,
+`UE`, and `UU`. The module letters mean IFU=`F`, ISU=`S`, ALU=`A`, MUL=`M`,
+BSE=`B`, EXT=`E`, URT=`U`, and WBU=`W`. Skid stages use
+`S + source + destination`: `SFS`, `SSA`, `SSM`, `SSB`, `SSE`, `SSU`, and `SWS`. The WBU-to-ISU
 skid is represented by `SWS`; there is no direct FU-to-WBU skid.
 buffer between an execution unit and WBU; those direct paths use the normal
-`RAW/RMW/RLW` register stages. MUL's cycle stages are `UM0/UM1/UM2`. Normal FU-to-WBU registers use
-`R + source + W`: `RAW`, `RMW`, and `RLW`; the
+`RAW/RMW/RBW/REW/RUW` register stages. MUL's cycle stages are `UM0/UM1/UM2`.
+Normal FU-to-WBU registers use `R + source + W`: `RAW`, `RMW`, `RBW`, `REW`,
+and `RUW`; the
 WBU-to-ISU completion point uses `UW`. When `UW` and an `R*W` lane are visible
 in the same cycle, the aggregator keeps `UW`, so `UW` covers the register
 stage for that cycle. The extra skid entry is emitted as a separate `S**` stage;

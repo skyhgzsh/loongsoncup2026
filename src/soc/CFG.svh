@@ -132,11 +132,11 @@ package CFG;
         logic [31:0] inst;  // ICU
         // exec
         logic [31:0] NPC;   // ICU, redirect
-        logic [31:0] addr;  // LSU
-        logic [2:0]  len;   // LSU
-        logic        wen;   // LSU
-        logic        sign;  // LSU
-        logic [31:0] data;  // LSU, ALU, MUL, BSE, EXT, URT
+        logic [31:0] addr;  // memory operation
+        logic [2:0]  len;   // memory operation
+        logic        wen;   // memory operation
+        logic        sign;  // memory operation
+        logic [31:0] data;  // ALU, MUL, BSE, EXT, or URT
         logic [4:0]  rd;    // ISU
     } Commit_t;
 
@@ -156,12 +156,15 @@ package CFG;
         KonataMUL1,
         KonataMUL2,
         KonataREG_MUL_WBU,
-        KonataSKD_ISU_LSU,
-        KonataLSU,
         KonataBSE,
+        KonataSKD_ISU_BSE,
+        KonataREG_BSE_WBU,
         KonataEXT,
+        KonataSKD_ISU_EXT,
+        KonataREG_EXT_WBU,
         KonataURT,
-        KonataREG_LSU_WBU,
+        KonataSKD_ISU_URT,
+        KonataREG_URT_WBU,
         KonataSKD_WBU_ISU,
         KonataWBU
     } KonataStage_t;
@@ -172,7 +175,7 @@ package CFG;
         Commit_t      Commit;
     } KonataLane_t;
 
-    localparam int KONATA_LANE_COUNT = 19;
+    localparam int KONATA_LANE_COUNT = 25;
 `endif
 
 endpackage

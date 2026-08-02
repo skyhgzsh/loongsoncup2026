@@ -24,7 +24,7 @@ module CPU (
     output wire        ext_ram_oe_n,
     output wire        ext_ram_we_n,
 
-    // UART and board diagnostics are implemented by the internal LSU.
+    // UART and board diagnostics are driven by the direct URT unit.
     output wire        txd,
     input  wire        rxd
 `ifdef SIMU
@@ -44,7 +44,7 @@ module CPU (
 `endif
 );
 
-    // Internal LSU stream connections.
+    // Instruction-memory streams remain separate from the three data units.
     logic     ifu_lsu_raw_valid;
     IFU_LSU_t ifu_lsu_raw_data;
     logic     ifu_lsu_raw_ready;
@@ -57,15 +57,62 @@ module CPU (
     logic     LSU_IFU_valid;
     LSU_IFU_t LSU_IFU_data;
     logic     IFU_LSU_ready;
-    logic     isu_lsu_raw_valid;
-    ISU_LSU_t isu_lsu_raw_data;
-    logic     isu_lsu_raw_ready;
-    logic     ISU_LSU_valid;
-    ISU_LSU_t ISU_LSU_data;
-    logic     LSU_ISU_ready;
+    logic     isu_bse_raw_valid;
+    ISU_LSU_t isu_bse_raw_data;
+    logic     isu_bse_raw_ready;
+    logic     ISU_BSE_valid;
+    ISU_LSU_t ISU_BSE_data;
+    logic     BSE_ISU_ready;
+    logic     isu_ext_raw_valid;
+    ISU_LSU_t isu_ext_raw_data;
+    logic     isu_ext_raw_ready;
+    logic     ISU_EXT_valid;
+    ISU_LSU_t ISU_EXT_data;
+    logic     EXT_ISU_ready;
+    logic     isu_urt_raw_valid;
+    ISU_LSU_t isu_urt_raw_data;
+    logic     isu_urt_raw_ready;
+    logic     ISU_URT_valid;
+    ISU_LSU_t ISU_URT_data;
+    logic     URT_ISU_ready;
     logic     lsu_wbu_raw_valid;
     WBU_t     lsu_wbu_raw_data;
     logic     lsu_wbu_raw_ready;
+
+    logic     bse_ifu_req_valid;
+    IFU_LSU_t bse_ifu_req_data;
+    logic     bse_ifu_req_ready;
+    logic     bse_ifu_rsp_valid;
+    LSU_IFU_t bse_ifu_rsp_data;
+    logic     bse_ifu_rsp_ready;
+    logic     ext_ifu_req_valid;
+    IFU_LSU_t ext_ifu_req_data;
+    logic     ext_ifu_req_ready;
+    logic     ext_ifu_rsp_valid;
+    LSU_IFU_t ext_ifu_rsp_data;
+    logic     ext_ifu_rsp_ready;
+    logic     bse_wbu_valid;
+    WBU_t     bse_wbu_data;
+    logic     bse_wbu_ready;
+    logic     ext_wbu_valid;
+    WBU_t     ext_wbu_data;
+    logic     ext_wbu_ready;
+    logic     urt_wbu_valid;
+    WBU_t     urt_wbu_data;
+    logic     urt_wbu_ready;
+    logic     core_wbu_valid;
+    WBU_t     core_wbu_data;
+    logic     core_wbu_ready;
+    logic     bse_ram_valid;
+    addr_sub_t bse_ram_addr;
+    logic     bse_ram_wen;
+    data_t    bse_ram_wdata;
+    strb_t    bse_ram_be_n;
+    logic     ext_ram_valid;
+    addr_sub_t ext_ram_addr_i;
+    logic     ext_ram_wen;
+    data_t    ext_ram_wdata;
+    strb_t    ext_ram_be_n_i;
 
     logic     ifu_isu_core_valid;
     IFU_ISU_t ifu_isu_core_data;
@@ -137,9 +184,12 @@ module CPU (
     ISU_ALU_t isu_alu_skd_data;
     logic     isu_mul_skd_valid;
     ISU_MUL_t isu_mul_skd_data;
-    logic     isu_lsu_skd_valid;
-    ISU_LSU_t isu_lsu_skd_data;
-
+    logic     isu_bse_skd_valid;
+    ISU_LSU_t isu_bse_skd_data;
+    logic     isu_ext_skd_valid;
+    ISU_LSU_t isu_ext_skd_data;
+    logic     isu_urt_skd_valid;
+    ISU_LSU_t isu_urt_skd_data;
     logic    mul_s0_trace_valid;
     Commit_t mul_s0_trace_commit;
     logic    mul_s1_trace_valid;
@@ -176,9 +226,8 @@ module CPU (
 `endif
     );
 
-    // Keep request and response traffic elastic at the LSU boundary.  The
-    // buffers also isolate the IFU/ISU combinational readiness paths from
-    // the LSU target decoder.
+    // Keep instruction-memory request and response traffic elastic. The
+    // buffers isolate the IFU readiness path from the BSE/EXT selector.
     SKD #(.T(IFU_LSU_t)) u_skd_ifu_lsu (
         .clk,
         .rst,
@@ -211,19 +260,41 @@ module CPU (
 `endif
     );
 
-    SKD #(.T(ISU_LSU_t)) u_skd_isu_lsu (
+    SKD #(.T(ISU_LSU_t)) u_skd_isu_bse (
         .clk,
         .rst,
         .flu      (1'b0),
-        .in_valid (isu_lsu_raw_valid),
-        .in_data  (isu_lsu_raw_data),
-        .in_ready (isu_lsu_raw_ready),
-        .out_valid(ISU_LSU_valid),
-        .out_data (ISU_LSU_data),
-        .out_ready(LSU_ISU_ready)
+        .in_valid (isu_bse_raw_valid),
+        .in_data  (isu_bse_raw_data),
+        .in_ready (isu_bse_raw_ready),
+        .out_valid(ISU_BSE_valid),
+        .out_data (ISU_BSE_data),
+        .out_ready(BSE_ISU_ready)
 `ifdef SIMU
-        ,.trace_skd_valid(isu_lsu_skd_valid)
-        ,.trace_skd_data (isu_lsu_skd_data)
+        ,.trace_skd_valid(isu_bse_skd_valid)
+        ,.trace_skd_data (isu_bse_skd_data)
+`endif
+    );
+
+    SKD #(.T(ISU_LSU_t)) u_skd_isu_ext (
+        .clk, .rst, .flu(1'b0),
+        .in_valid(isu_ext_raw_valid), .in_data(isu_ext_raw_data),
+        .in_ready(isu_ext_raw_ready), .out_valid(ISU_EXT_valid),
+        .out_data(ISU_EXT_data), .out_ready(EXT_ISU_ready)
+`ifdef SIMU
+        ,.trace_skd_valid(isu_ext_skd_valid)
+        ,.trace_skd_data (isu_ext_skd_data)
+`endif
+    );
+
+    SKD #(.T(ISU_LSU_t)) u_skd_isu_urt (
+        .clk, .rst, .flu(1'b0),
+        .in_valid(isu_urt_raw_valid), .in_data(isu_urt_raw_data),
+        .in_ready(isu_urt_raw_ready), .out_valid(ISU_URT_valid),
+        .out_data(ISU_URT_data), .out_ready(URT_ISU_ready)
+`ifdef SIMU
+        ,.trace_skd_valid(isu_urt_skd_valid)
+        ,.trace_skd_data (isu_urt_skd_data)
 `endif
     );
 
@@ -306,15 +377,16 @@ module CPU (
     );
 
     WBU u_WBU (
+        // Final priority: (EXT > BSE) > (MUL > ALU > URT).
         .LSU_WBU_valid(lsu_wbu_raw_valid),
         .LSU_WBU_data (lsu_wbu_raw_data),
         .WBU_LSU_ready(lsu_wbu_raw_ready),
-        .MUL_WBU_valid(mul_wbu_raw_valid),
-        .MUL_WBU_data (mul_wbu_raw_data),
-        .WBU_MUL_ready(mul_wbu_raw_ready),
-        .ALU_WBU_valid(alu_wbu_raw_valid),
-        .ALU_WBU_data (alu_wbu_raw_data),
-        .WBU_ALU_ready(alu_wbu_raw_ready),
+        .MUL_WBU_valid(core_wbu_valid),
+        .MUL_WBU_data (core_wbu_data),
+        .WBU_MUL_ready(core_wbu_ready),
+        .ALU_WBU_valid(1'b0),
+        .ALU_WBU_data ('0),
+        .WBU_ALU_ready(),
         .WBU_ISU_ready(wbu_isu_raw_ready),
         .WBU_ISU_valid(wbu_isu_raw_valid),
         .WBU_ISU_data (wbu_isu_raw_data)
@@ -336,50 +408,104 @@ module CPU (
         .out_ready(isu_wbu_ready)
     );
 
-    LSU u_LSU (
-        .clk,
-        .rst,
-        .IFU_LSU_valid,
-        .IFU_LSU_data,
-        .LSU_IFU_ready,
-        .LSU_IFU_valid(lsu_ifu_raw_valid),
-        .LSU_IFU_data (lsu_ifu_raw_data),
-        .IFU_LSU_ready(lsu_ifu_raw_ready),
-        .ISU_LSU_valid,
-        .ISU_LSU_data,
-        .LSU_ISU_ready,
-        .LSU_WBU_valid(lsu_wbu_raw_valid),
-        .LSU_WBU_data (lsu_wbu_raw_data),
-        .WBU_LSU_ready(lsu_wbu_raw_ready),
+    BSE u_BSE (
+        .clk, .rst,
+        .RAM_valid(bse_ram_valid), .RAM_addr(bse_ram_addr),
+        .RAM_wen(bse_ram_wen), .RAM_wdata(bse_ram_wdata),
+        .RAM_be_n(bse_ram_be_n), .RAM_rdata(base_ram_data),
+        .IFU_RAM_valid(bse_ifu_req_valid), .IFU_RAM_data(bse_ifu_req_data),
+        .RAM_IFU_ready(bse_ifu_req_ready), .RAM_IFU_valid(bse_ifu_rsp_valid),
+        .RAM_IFU_data(bse_ifu_rsp_data), .IFU_RAM_ready(bse_ifu_rsp_ready),
+        .ISU_RAM_valid(ISU_BSE_valid), .ISU_RAM_data(ISU_BSE_data),
+        .RAM_ISU_ready(BSE_ISU_ready), .RAM_ISU_valid(bse_wbu_valid),
+        .RAM_ISU_data(bse_wbu_data), .ISU_RAM_ready(bse_wbu_ready)
 `ifdef SIMU
-        .commit_valid_bse(lsu_commit_valid_bse),
-        .commit_bse      (lsu_commit_bse),
-        .commit_valid_ext(lsu_commit_valid_ext),
-        .commit_ext      (lsu_commit_ext),
-        .commit_valid_urt(lsu_commit_valid_urt),
-        .commit_urt      (lsu_commit_urt),
-        .trace_bse_valid (trace_bse_valid),
-        .trace_bse_commit(trace_bse_commit),
-        .trace_ext_valid (trace_ext_valid),
-        .trace_ext_commit(trace_ext_commit),
-        .trace_urt_valid (trace_urt_valid),
-        .trace_urt_commit(trace_urt_commit),
+        ,.trace_isu_valid(trace_bse_valid), .trace_store_done(lsu_commit_valid_bse),
+        .trace_commit(trace_bse_commit)
 `endif
-        .base_ram_data,
-        .base_ram_addr,
-        .base_ram_be_n,
-        .base_ram_ce_n,
-        .base_ram_oe_n,
-        .base_ram_we_n,
-        .ext_ram_data,
-        .ext_ram_addr,
-        .ext_ram_be_n,
-        .ext_ram_ce_n,
-        .ext_ram_oe_n,
-        .ext_ram_we_n,
-        .txd,
-        .rxd
     );
+
+    EXT u_EXT (
+        .clk, .rst,
+        .RAM_valid(ext_ram_valid), .RAM_addr(ext_ram_addr_i),
+        .RAM_wen(ext_ram_wen), .RAM_wdata(ext_ram_wdata),
+        .RAM_be_n(ext_ram_be_n_i), .RAM_rdata(ext_ram_data),
+        .IFU_RAM_valid(ext_ifu_req_valid), .IFU_RAM_data(ext_ifu_req_data),
+        .RAM_IFU_ready(ext_ifu_req_ready), .RAM_IFU_valid(ext_ifu_rsp_valid),
+        .RAM_IFU_data(ext_ifu_rsp_data), .IFU_RAM_ready(ext_ifu_rsp_ready),
+        .ISU_RAM_valid(ISU_EXT_valid), .ISU_RAM_data(ISU_EXT_data),
+        .RAM_ISU_ready(EXT_ISU_ready), .RAM_ISU_valid(ext_wbu_valid),
+        .RAM_ISU_data(ext_wbu_data), .ISU_RAM_ready(ext_wbu_ready)
+`ifdef SIMU
+        ,.trace_isu_valid(trace_ext_valid), .trace_store_done(lsu_commit_valid_ext),
+        .trace_commit(trace_ext_commit)
+`endif
+    );
+
+    URT u_URT (
+        .clk, .rst, .ISU_URT_valid, .ISU_URT_data,
+        .URT_ISU_ready, .URT_WBU_valid(urt_wbu_valid),
+        .URT_WBU_data(urt_wbu_data), .WBU_URT_ready(urt_wbu_ready),
+        .txd, .rxd
+`ifdef SIMU
+        ,.trace_isu_valid(trace_urt_valid), .trace_store_done(lsu_commit_valid_urt),
+        .trace_commit(trace_urt_commit)
+`endif
+    );
+
+    always_comb begin
+        bse_ifu_req_valid = IFU_LSU_valid && !IFU_LSU_data.addr[ADDR_SUB_H+1];
+        bse_ifu_req_data  = IFU_LSU_data;
+        ext_ifu_req_valid = IFU_LSU_valid && IFU_LSU_data.addr[ADDR_SUB_H+1];
+        ext_ifu_req_data  = IFU_LSU_data;
+        LSU_IFU_ready = IFU_LSU_data.addr[ADDR_SUB_H+1] ? ext_ifu_req_ready : bse_ifu_req_ready;
+
+        if (bse_ifu_rsp_valid) begin
+            lsu_ifu_raw_valid = 1'b1;
+            lsu_ifu_raw_data  = bse_ifu_rsp_data;
+            bse_ifu_rsp_ready = lsu_ifu_raw_ready;
+            ext_ifu_rsp_ready = 1'b0;
+        end else begin
+            lsu_ifu_raw_valid = ext_ifu_rsp_valid;
+            lsu_ifu_raw_data  = ext_ifu_rsp_data;
+            bse_ifu_rsp_ready = lsu_ifu_raw_ready;
+            ext_ifu_rsp_ready = lsu_ifu_raw_ready;
+        end
+
+        // High group: EXT > BSE.
+        lsu_wbu_raw_valid = ext_wbu_valid || bse_wbu_valid;
+        lsu_wbu_raw_data  = ext_wbu_valid ? ext_wbu_data : bse_wbu_data;
+        ext_wbu_ready = lsu_wbu_raw_ready;
+        bse_wbu_ready = lsu_wbu_raw_ready && !ext_wbu_valid;
+
+        // Low group: MUL > ALU > URT.
+        core_wbu_valid = mul_wbu_raw_valid || alu_wbu_raw_valid || urt_wbu_valid;
+        core_wbu_data  = mul_wbu_raw_valid ? mul_wbu_raw_data :
+                         alu_wbu_raw_valid ? alu_wbu_raw_data : urt_wbu_data;
+        mul_wbu_raw_ready = core_wbu_ready;
+        alu_wbu_raw_ready = core_wbu_ready && !mul_wbu_raw_valid;
+        urt_wbu_ready = core_wbu_ready && !mul_wbu_raw_valid && !alu_wbu_raw_valid;
+
+`ifdef SIMU
+        lsu_commit_bse = trace_bse_commit;
+        lsu_commit_ext = trace_ext_commit;
+        lsu_commit_urt = trace_urt_commit;
+`endif
+
+    end
+
+    assign base_ram_addr = bse_ram_addr;
+    assign base_ram_be_n = bse_ram_be_n;
+    assign base_ram_ce_n = !bse_ram_valid;
+    assign base_ram_oe_n = !(bse_ram_valid && !bse_ram_wen);
+    assign base_ram_we_n = !(bse_ram_valid && bse_ram_wen);
+    assign base_ram_data = bse_ram_valid && bse_ram_wen ? bse_ram_wdata : 'z;
+    assign ext_ram_addr = ext_ram_addr_i;
+    assign ext_ram_be_n = ext_ram_be_n_i;
+    assign ext_ram_ce_n = !ext_ram_valid;
+    assign ext_ram_oe_n = !(ext_ram_valid && !ext_ram_wen);
+    assign ext_ram_we_n = !(ext_ram_valid && ext_ram_wen);
+    assign ext_ram_data = ext_ram_valid && ext_ram_wen ? ext_ram_wdata : 'z;
 
     ISU u_ISU (
         .clk,
@@ -395,9 +521,15 @@ module CPU (
         .ISU_MUL_valid(isu_mul_raw_valid),
         .ISU_MUL_data (isu_mul_raw_data),
         .MUL_ISU_ready(isu_mul_raw_ready),
-        .ISU_LSU_valid(isu_lsu_raw_valid),
-        .ISU_LSU_data (isu_lsu_raw_data),
-        .LSU_ISU_ready(isu_lsu_raw_ready),
+        .ISU_BSE_valid(isu_bse_raw_valid),
+        .ISU_BSE_data (isu_bse_raw_data),
+        .BSE_ISU_ready(isu_bse_raw_ready),
+        .ISU_EXT_valid(isu_ext_raw_valid),
+        .ISU_EXT_data (isu_ext_raw_data),
+        .EXT_ISU_ready(isu_ext_raw_ready),
+        .ISU_URT_valid(isu_urt_raw_valid),
+        .ISU_URT_data (isu_urt_raw_data),
+        .URT_ISU_ready(isu_urt_raw_ready),
         .WBU_ISU_valid(wbu_isu_valid),
         .WBU_ISU_data (wbu_isu_data),
         .ISU_WBU_ready(isu_wbu_ready)
@@ -406,7 +538,7 @@ module CPU (
 `ifdef SIMU
     // Keep the source-specific completion stream visible to the supervisor
     // testbench. WBU is the architectural completion point for all responses;
-    // LSU supplies the three write-handshake events separately.
+    // BSE, EXT, and URT supply the three write-handshake events separately.
     always_comb begin
         commit_valid_bse = lsu_commit_valid_bse;
         commit_bse       = lsu_commit_bse;
@@ -445,28 +577,43 @@ module CPU (
                             mul_s0_trace_commit};
         konata_lanes[8] = '{mul_s1_trace_valid, KonataMUL2,
                              mul_s1_trace_commit};
-        konata_lanes[9] = '{ISU_LSU_valid, KonataLSU,
-                             ISU_LSU_data.Commit};
-        konata_lanes[10] = '{isu_lsu_skd_valid, KonataSKD_ISU_LSU,
-                             isu_lsu_skd_data.Commit};
-        konata_lanes[11] = '{trace_bse_valid, KonataBSE,
+        konata_lanes[9] = '{ISU_BSE_valid, KonataBSE,
+                            ISU_BSE_data.Commit};
+        konata_lanes[10] = '{isu_bse_skd_valid, KonataSKD_ISU_BSE,
+                             isu_bse_skd_data.Commit};
+        konata_lanes[11] = '{ISU_EXT_valid, KonataEXT,
+                             ISU_EXT_data.Commit};
+        konata_lanes[12] = '{isu_ext_skd_valid, KonataSKD_ISU_EXT,
+                             isu_ext_skd_data.Commit};
+        konata_lanes[13] = '{ISU_URT_valid, KonataURT,
+                             ISU_URT_data.Commit};
+        konata_lanes[14] = '{isu_urt_skd_valid, KonataSKD_ISU_URT,
+                             isu_urt_skd_data.Commit};
+
+        // The controller trace keeps an operation in its functional-unit
+        // stage while its SRAM transaction is active after the input skid.
+        konata_lanes[15] = '{trace_bse_valid, KonataBSE,
                              trace_bse_commit};
-        konata_lanes[12] = '{trace_ext_valid, KonataEXT,
+        konata_lanes[16] = '{trace_ext_valid, KonataEXT,
                              trace_ext_commit};
-        konata_lanes[13] = '{trace_urt_valid, KonataURT,
+        konata_lanes[17] = '{trace_urt_valid, KonataURT,
                              trace_urt_commit};
 
-        konata_lanes[14] = '{alu_wbu_raw_valid, KonataREG_ALU_WBU,
+        konata_lanes[18] = '{alu_wbu_raw_valid, KonataREG_ALU_WBU,
                              alu_wbu_raw_data.Commit};
-        konata_lanes[15] = '{mul_wbu_raw_valid, KonataREG_MUL_WBU,
+        konata_lanes[19] = '{mul_wbu_raw_valid, KonataREG_MUL_WBU,
                              mul_wbu_raw_data.Commit};
-        konata_lanes[16] = '{lsu_wbu_raw_valid, KonataREG_LSU_WBU,
-                             lsu_wbu_raw_data.Commit};
-        // WBU's architectural output is distinct from the three FU-to-WBU
-        // register entries above.  Keep it visible as the UW stage.
-        konata_lanes[17] = '{wbu_isu_skd_valid, KonataSKD_WBU_ISU,
+        konata_lanes[20] = '{bse_wbu_valid, KonataREG_BSE_WBU,
+                             bse_wbu_data.Commit};
+        konata_lanes[21] = '{ext_wbu_valid, KonataREG_EXT_WBU,
+                             ext_wbu_data.Commit};
+        konata_lanes[22] = '{urt_wbu_valid, KonataREG_URT_WBU,
+                             urt_wbu_data.Commit};
+        // WBU's architectural output is distinct from the FU-to-WBU
+        // register entries above. Keep it visible as the UW stage.
+        konata_lanes[23] = '{wbu_isu_skd_valid, KonataSKD_WBU_ISU,
                              wbu_isu_skd_data.Commit};
-        konata_lanes[18] = '{wbu_isu_valid, KonataWBU,
+        konata_lanes[24] = '{wbu_isu_valid, KonataWBU,
                              wbu_isu_data.Commit};
     end
 `endif

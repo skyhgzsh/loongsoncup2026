@@ -38,8 +38,9 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 ### 公共包和文件清单
 
 - `CFG.svh`：时钟、地址空间、RAM/UART 常量、压缩 PC 类型，以及 `SIMU` 下的
-`Commit_t`、Konata 阶段和 19 个观察 lane 定义。
-- `BUS.svh`：IFU、ISU、各功能单元、LSU 和 WBU 之间的结构化 valid/ready 数据接口。
+`Commit_t`、Konata 阶段和 25 个观察 lane 定义。
+- `BUS.svh`：IFU、ISU、各功能单元和 WBU 之间的结构化 valid/ready 数据接口；
+  `*_LSU_t` 是保留的访存事务类型名，并不表示存在 LSU 模块。
 - `ISA.svh`：LA32R 指令字段、分类、立即数和预译码函数。
 - `filelist.f`：Vivado/Verilator 使用的 RTL 顺序。新增可综合模块要加入此文件。
 
@@ -47,8 +48,10 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 
 - `thinpad_top.v`：板级唯一顶层，连接 50 MHz 时钟、复位、BaseRAM、ExtRAM 和 UART。
   `SIMU` 下只增加 debug/commit/Konata 线网，不改变板级端口。
-- `CPU.sv`：连接 IFU、ISU、ALU/MUL/LSU 三个执行通道、WBU 以及所有 SKD；`SIMU` 下输出
-  BSE/EXT/URT/WBU commit 和每拍的 `konata_lanes`、redirect counter。
+- `CPU.sv`：连接 IFU、ISU、ALU/MUL/BSE/EXT/URT 六个执行通道、WBU 以及所有 SKD；
+  ISU 按有效地址域直接选择 BSE、EXT 或 URT，WBU 优先级为
+  `(EXT > BSE) > (MUL > ALU > URT)`；`SIMU` 下输出 BSE/EXT/URT/WBU commit、
+  每拍的 `konata_lanes` 和 redirect counter。
 - `IFU.sv`：两行指令缓存和 refill 请求，按照预测 PC 发射指令；`Commit.cntr` 从
   0 开始递增，`Commit.NPC` 保存预测下一条 PC。收到 ISU 的 `FuBju` redirect 时，采用传入的
   下一条 PC 和 counter，并清除 IFU 到 ISU 的错误路径缓冲。
@@ -61,16 +64,18 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
   链接值，结果携带原 Commit 进入 WBU。仓库不再含独立 BJU 执行模块。
 - `MUL.sv`：乘法的 s0、s1 两个内部寄存器阶段以及 WBU 输出；Konata 分别记录
   `MUL0_X`、`MUL1_X`、`MUL2_X`。
-- `WBU.sv`：LSU、MUL、ALU 的优先级汇合和写回 ISU；WBU 是寄存器结果的体系
-  结构完成点。
+- `WBU.sv`：CPU 已完成的高、低优先级结果组汇合后写回 ISU；WBU 是寄存器结果的
+  体系结构完成点。
 
 ### 存储器和外设
 
-- `LSU.sv`：按地址域路由 BaseRAM、ExtRAM 和 UART，管理 response slot，并在
-  `SIMU` 下暴露物理 RAM 写完成、UART 写接受和 UART 读响应观察信号。
-- `RAM.sv`：独立异步 SRAM 控制器。写请求在 SRAM 工作周期结束时产生 BSE/EXT
-  完成 commit；读数据在 response 到达 WBU 时完成体系结构提交。
-- `BSE.sv`、`EXT.sv`：分别实例化 BaseRAM/ExtRAM 控制器，不要把两者状态合并。
+- 已删除 `LSU.sv` 和通用 `RAM.sv`：ISU 在发射时根据有效地址域直接选择 BSE、EXT
+  或 URT；三个单元各自拥有请求/响应状态。
+- `BSE.sv`、`EXT.sv`：分别实现 BaseRAM/ExtRAM 异步 SRAM 控制器，不要把两者状态
+  合并。写请求在工作周期结束时产生对应物理完成 commit；读数据在 response 到达 WBU
+  时完成体系结构提交。
+- `URT.sv`：UART 直接功能单元，独立管理串口读响应与发送状态，并在 `SIMU` 下暴露
+  UART 写接受和读响应观察信号。
 - `async.v`：UART 异步收发器和波特率 tick；`SIMU` 下 bit tick 会加速为一个仿真
   时钟，只能验证寄存器/协议路径，不能替代真实 115200 波特率硬件测试。
 - `SEG7_LUT.v`：数码管译码逻辑。板级 UART debug LED/数码管约束位于
@@ -80,20 +85,21 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 
 `Commit_t` 由 `cntr`、`PC`、原始 32 位 `inst`、预测或解析后的 `NPC`、访存字段
 `addr/len/wen/sign`、结果 `data` 和目的寄存器 `rd` 组成。所有流水寄存器都应携带
-同一 Commit，结果产生单元只更新 `data`，LSU 只更新访存字段。
+同一 Commit，结果产生单元只更新 `data`，直接访存功能单元只更新访存字段。
 
-`sim/KonataTrace.sv` 在每个有效仿真时钟采样 CPU 暴露的 19 个 lane，生成 Kanata v4
+`sim/KonataTrace.sv` 在每个有效仿真时钟采样 CPU 暴露的 25 个 lane，生成 Kanata v4
 日志。普通单拍单元采用 `U + 模块字`：IFU=`F`、ISU=`S`、
-ALU=`A`、MUL=`M`、LSU=`L`、BSE=`B`、EXT=`E`、URT=`U`、WBU=`W`，
-对应 `UF/US/UA/UL/UB/UE/UU`，多拍乘法使用 `UM0/UM1/UM2`。skid 阶段采用
-`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SSL/SWS`；功能单元到 WBU
-之间不再插入 skid buffer，直接记录 `RAW/RMW/RLW` register 阶段。
-FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即 `RAW/RMW/RLW`；
+ALU=`A`、MUL=`M`、BSE=`B`、EXT=`E`、URT=`U`、WBU=`W`，对应
+`UF/US/UA/UB/UE/UU`，多拍乘法使用 `UM0/UM1/UM2`。skid 阶段采用
+`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SSB/SSE/SSU/SWS`；功能单元到
+WBU 之间不再插入 skid buffer，直接记录 `RAW/RMW/RBW/REW/RUW` register 阶段。
+FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即
+`RAW/RMW/RBW/REW/RUW`；
 WBU 到 ISU 的完成点使用 `UW`。如果同一拍同时观察到 `UW` 和对应的 `R*W`，
 汇总器按阶段优先级保留 `UW`，因此日志中的 `UW` 覆盖该拍的 register 阶段：
 
 - `I`/`L type=0` 使用 IFU 的 PC、原始指令和预测 NPC 建立操作；
-- IFU、ISU、ALU、MUL、LSU、BSE/EXT/URT、WBU 及所有额外 skid 项均可形成上述阶段；
+- IFU、ISU、ALU、MUL、BSE、EXT、URT、WBU 及所有额外 skid 项均可形成上述阶段；
 - 物理完成输出 `R ... 0`，分支 redirect 会对 `flush_cntr` 及之后的活动操作输出
   `R ... 1`；
 - 每 `KONATA_PERIOD` 个 CPU 周期采集开头 `KONATA_SAMPLE` 个周期，默认每 200000
@@ -137,8 +143,9 @@ python3 flow/lint_hdl.py project/thinpad_top.xpr
 python3 flow/check_timing.py <timing-summary.rpt>
 ```
 
-`create_vivado_project.tcl` 从 `src/soc/` 扫描 RTL、从 `src/soc/xilinx_ip/` 加载
-`.xci/.xcix`、从 `constraints/` 加载 `.xdc`，并把 top 固定为 `thinpad_top`。
+`create_vivado_project.tcl` 只加载 `src/soc/` 顶层 `.sv/.v` RTL、从
+`src/soc/xilinx_ip/` 加载 `.xci/.xcix`、从 `constraints/` 加载 `.xdc`，并把 top
+固定为 `thinpad_top`。
 `lint_hdl.py` 会转码、生成 IP black-box stub、运行 Verilator 并检查不可达模块和
 占位实现；stub 只在临时 lint 目录生成。`check_timing.py` 提取 WNS，WNS 非正时
 发出警告。
@@ -163,8 +170,8 @@ make -C sim supervisor-crypto
 
 `tb_cpu.sv` 适合 Fibonacci、stream/matrix/mixed/crypto 的直接 RAM 仿真；
 `tb_supervisor.sv` 注入 supervisor UART 脚本并检查四项 workload；`sram_model.sv`
-提供板级同步 SRAM 行为模型。`tb_lsu_direct.sv`、`tb_urt.sv` 和相关 smoke 汇编
-用于 LSU/UART 快速回归。
+提供板级同步 SRAM 行为模型。`tb_lsu_direct.sv` 是保留的访存事务兼容测试，
+`tb_urt.sv` 和相关 smoke 汇编用于 BSE/EXT/URT 快速回归。
 
 commit 对照：
 

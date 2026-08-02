@@ -29,10 +29,20 @@ module ISU (
     output ISU_MUL_t ISU_MUL_data,
     input  logic     MUL_ISU_ready,
 
-    // LSU
-    output logic     ISU_LSU_valid,
-    output ISU_LSU_t ISU_LSU_data,
-    input  logic     LSU_ISU_ready,
+    // BSE
+    output logic     ISU_BSE_valid,
+    output ISU_LSU_t ISU_BSE_data,
+    input  logic     BSE_ISU_ready,
+
+    // EXT
+    output logic     ISU_EXT_valid,
+    output ISU_LSU_t ISU_EXT_data,
+    input  logic     EXT_ISU_ready,
+
+    // URT
+    output logic     ISU_URT_valid,
+    output ISU_LSU_t ISU_URT_data,
+    input  logic     URT_ISU_ready,
 
     // WBU
     input  logic WBU_ISU_valid,
@@ -88,18 +98,22 @@ module ISU (
     logic WBU_bypass_rs2;
     logic WBU_bypass_rd;
 
-    logic         bju_flush;
-    PC_t          bju_PC_src;
-    PC_t          bju_PC_add;
-    logic  [20:0] imm;
-    data_t        imm_low;
-    data_t        imm_high;
-    data_t        exec_src1;
-    data_t        exec_src2;
+    logic             bju_flush;
+    PC_t              bju_PC_src;
+    PC_t              bju_PC_add;
+    logic      [20:0] imm;
+    data_t            imm_low;
+    data_t            imm_high;
+    data_t            exec_src1;
+    data_t            exec_src2;
+    waddr_t           mem_addr;
+    addr_dom_t        mem_dom;
+    logic             mem_ready;
 
 `ifdef SIMU
     // Architectural metadata follows the instruction through every execution
-    // path.  The result-producing unit updates data; LSU updates memory fields.
+    // path. The result-producing unit updates data; a direct memory unit
+    // updates the memory fields.
     Commit_t Commit;
 `endif
 
@@ -107,7 +121,9 @@ module ISU (
         BJU_IFU_data = '0;
         ISU_ALU_data = '0;
         ISU_MUL_data = '0;
-        ISU_LSU_data = '0;
+        ISU_BSE_data = '0;
+        ISU_EXT_data = '0;
+        ISU_URT_data = '0;
 
         PC        = IFU_ISU_data.PC;
         rs1       = IFU_ISU_data.rs1;
@@ -155,6 +171,15 @@ module ISU (
             S2_ImmH: exec_src2 = imm_high;
         endcase
 
+        mem_addr = Rsrc1[ADDR_H:0] + imm_low[ADDR_H:0];
+        mem_dom  = mem_addr[ADDR_DOM_H:ADDR_DOM_L];
+        unique0 case (mem_dom)
+            BAS_DOM: mem_ready = BSE_ISU_ready;
+            EXT_DOM: mem_ready = EXT_ISU_ready;
+            URT_DOM: mem_ready = URT_ISU_ready;
+            default: mem_ready = 1'b0;
+        endcase
+
         bju_flush  = Fu == FuBju && (OpSub[2] || ~|(Rsrc1 ^ Rsrc2));
         bju_PC_src = OpSub[2] ? Rsrc1[22:2] : {PC[22:17], 15'b0};
         bju_PC_add = imm;
@@ -173,7 +198,7 @@ module ISU (
         GR_rd_ready  = rd == 0 || WBU_bypass_rd ? 1 : (ISU_GPR_state[rd] == WBU_GPR_state[rd]);
         GR_ok        = GR_rs1_valid && GR_rs2_valid && GR_rd_ready;
 
-        Fu_ready = ((Fu == FuAlu || Fu == FuBju) && ALU_ISU_ready) || (Fu == FuLsu && LSU_ISU_ready) ||
+        Fu_ready = ((Fu == FuAlu || Fu == FuBju) && ALU_ISU_ready) || (Fu == FuLsu && mem_ready) ||
             (Fu == FuMul && MUL_ISU_ready);
         src_ready = !rst && reg_state == WORKING && IFU_ISU_valid;
 
@@ -189,7 +214,9 @@ module ISU (
 
         ISU_ALU_valid = src_ready && GR_ok && (Fu == FuAlu || Fu == FuBju);
         ISU_MUL_valid = src_ready && GR_ok && Fu == FuMul;
-        ISU_LSU_valid = src_ready && GR_ok && Fu == FuLsu;
+        ISU_BSE_valid = src_ready && GR_ok && Fu == FuLsu && mem_dom == BAS_DOM;
+        ISU_EXT_valid = src_ready && GR_ok && Fu == FuLsu && mem_dom == EXT_DOM;
+        ISU_URT_valid = src_ready && GR_ok && Fu == FuLsu && mem_dom == URT_DOM;
         ISU_IFU_ready = !rst && reg_state == WORKING && Fu_ready && GR_ok;
         ISU_WBU_ready = !rst && reg_state == WORKING;
 
@@ -202,10 +229,12 @@ module ISU (
         ISU_MUL_data.src2 = Rsrc2;
         ISU_MUL_data.gr   = rd;
 
-        ISU_LSU_data.oplsu = OpLsu_t'(OpSub);
-        ISU_LSU_data.addr  = Rsrc1[ADDR_H:0] + imm_low[ADDR_H:0];
-        ISU_LSU_data.data  = Rsrc2;
-        ISU_LSU_data.gr    = rd;
+        ISU_BSE_data.oplsu = OpLsu_t'(OpSub);
+        ISU_BSE_data.addr  = mem_addr;
+        ISU_BSE_data.data  = Rsrc2;
+        ISU_BSE_data.gr    = rd;
+        ISU_EXT_data       = ISU_BSE_data;
+        ISU_URT_data       = ISU_BSE_data;
 
 `ifdef SIMU
         if (Fu == FuLsu) begin
@@ -218,7 +247,9 @@ module ISU (
 
         ISU_ALU_data.Commit = Commit;
         ISU_MUL_data.Commit = Commit;
-        ISU_LSU_data.Commit = Commit;
+        ISU_BSE_data.Commit = Commit;
+        ISU_EXT_data.Commit = Commit;
+        ISU_URT_data.Commit = Commit;
 `endif
 
         BJU_IFU_valid      = bju_flush && out_shake;

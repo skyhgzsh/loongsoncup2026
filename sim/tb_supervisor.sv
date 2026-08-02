@@ -183,7 +183,7 @@ module supervisor_tb;
         begin
             // Preserve the one-byte UART receiver contract: do not send the
             // next command byte until the shell has consumed the previous one.
-            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b0) @(posedge clk);
+            while (dut.u_URT.u_async_receiver.RxD_data_ready !== 1'b0) @(posedge clk);
             @(negedge clk);
             Rx = 1'b0;
             @(posedge clk);
@@ -195,8 +195,8 @@ module supervisor_tb;
             @(negedge clk);
             Rx = 1'b1;
             @(posedge clk);
-            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b1) @(posedge clk);
-            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b0) @(posedge clk);
+            while (dut.u_URT.u_async_receiver.RxD_data_ready !== 1'b1) @(posedge clk);
+            while (dut.u_URT.u_async_receiver.RxD_data_ready !== 1'b0) @(posedge clk);
         end
     endtask
 
@@ -207,7 +207,7 @@ module supervisor_tb;
             // Init enables Tx through the +3 control write immediately before
             // entering WELCOME/SHELL.  Waiting here avoids relying on an
             // implementation-specific FIFO reset behavior.
-            while (!dut.u_LSU.uart_tx_on) @(posedge clk);
+            while (!dut.u_URT.uart_tx_on) @(posedge clk);
             repeat (64) @(posedge clk);
 
             fd = $fopen(path, "rb");
