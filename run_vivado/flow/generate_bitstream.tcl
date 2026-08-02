@@ -3,6 +3,9 @@ cd [file normalize [file join [file dirname [info script]] ..]]
 # Generate bitstream after implementation. Timing violations are reported separately.
 open_project project/thinpad_top.xpr
 
+# Permit large variable-sized RTL objects (for example the EXT DCU BRAM).
+set_param synth.elaboration.rodinMoreOptions "rt::set_parameter var_size_limit 9174970"
+
 launch_runs impl_1 -to_step write_bitstream
 wait_on_run impl_1
 

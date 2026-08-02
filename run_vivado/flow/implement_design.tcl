@@ -3,6 +3,9 @@ cd [file normalize [file join [file dirname [info script]] ..]]
 # Run implementation and emit reports.
 open_project project/thinpad_top.xpr
 
+# Permit large variable-sized RTL objects (for example the EXT DCU BRAM).
+set_param synth.elaboration.rodinMoreOptions "rt::set_parameter var_size_limit 9174970"
+
 set impl_run [get_runs impl_1]
 reset_run $impl_run
 

@@ -5,6 +5,9 @@ set  project_name thinpad_top
 set  project_path ./project
 set  project_part xc7a200tfbg676-2
 
+# Permit large variable-sized RTL objects (for example the EXT DCU BRAM).
+set_param synth.elaboration.rodinMoreOptions "rt::set_parameter var_size_limit 9174970"
+
 # Recreate project
 file delete -force $project_path
 
