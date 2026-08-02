@@ -5,10 +5,11 @@ EXT.sv
 IFU.sv
 ISU.sv
 ALU.sv
-BJU.sv
 MUL.sv
 WBU.sv
 async.v
 LSU.sv
 CPU.sv
 thinpad_top.v
+CFG.svh
+ISA.svh

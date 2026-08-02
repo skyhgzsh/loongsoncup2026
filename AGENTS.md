@@ -38,7 +38,7 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 ### 公共包和文件清单
 
 - `CFG.svh`：时钟、地址空间、RAM/UART 常量、压缩 PC 类型，以及 `SIMU` 下的
-`Commit_t`、Konata 阶段和 25 个观察 lane 定义。
+`Commit_t`、Konata 阶段和 19 个观察 lane 定义。
 - `BUS.svh`：IFU、ISU、各功能单元、LSU 和 WBU 之间的结构化 valid/ready 数据接口。
 - `ISA.svh`：LA32R 指令字段、分类、立即数和预译码函数。
 - `filelist.f`：Vivado/Verilator 使用的 RTL 顺序。新增可综合模块要加入此文件。
@@ -47,20 +47,21 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 
 - `thinpad_top.v`：板级唯一顶层，连接 50 MHz 时钟、复位、BaseRAM、ExtRAM 和 UART。
   `SIMU` 下只增加 debug/commit/Konata 线网，不改变板级端口。
-- `CPU.sv`：连接 IFU、ISU、四个执行通道、LSU、WBU 以及所有 SKD；`SIMU` 下输出
+- `CPU.sv`：连接 IFU、ISU、ALU/MUL/LSU 三个执行通道、WBU 以及所有 SKD；`SIMU` 下输出
   BSE/EXT/URT/WBU commit 和每拍的 `konata_lanes`、redirect counter。
 - `IFU.sv`：两行指令缓存和 refill 请求，按照预测 PC 发射指令；`Commit.cntr` 从
-  0 开始递增，`Commit.NPC` 保存预测下一条 PC。收到 BJU redirect 时，采用传入的
+  0 开始递增，`Commit.NPC` 保存预测下一条 PC。收到 ISU 的 `FuBju` redirect 时，采用传入的
   下一条 PC 和 counter，并清除 IFU 到 ISU 的错误路径缓冲。
-- `ISU.sv`：译码、寄存器依赖/忙闲状态、功能单元选择和分发；分支冲刷向 IFU 传递
-  预测错误指令的下一条 PC 及 `Commit.cntr + 1`，并把同一 Commit 传给执行单元。
+- `ISU.sv`：接收 IFU 已完成的译码、检查寄存器依赖/忙闲状态并分发；`FuBju`
+  在这里解析并向 IFU 传递预测错误指令的下一条 PC 及 `Commit.cntr + 1`，其执行结果
+  与 `JIRL` 的 `PC+4` 链接值统一走 ALU。
 - `SKD.sv`：两项 elastic buffer。`reg` 项在观察中属于它连接的下游流水级，额外
   的 skid 项以 `*_SKD` 阶段记录；flush 同时丢弃两项。
-- `ALU.sv`：加减、比较、逻辑和移位，结果携带原 Commit 进入 WBU。
-- `BJU.sv`：跳转/分支目标和链接值计算，保留分支的已解析 `NPC` 并触发 redirect。
+- `ALU.sv`：加减、比较、逻辑和移位；同时承接 `FuBju` 的执行结果与 `JIRL`
+  链接值，结果携带原 Commit 进入 WBU。仓库不再含独立 BJU 执行模块。
 - `MUL.sv`：乘法的 s0、s1 两个内部寄存器阶段以及 WBU 输出；Konata 分别记录
   `MUL0_X`、`MUL1_X`、`MUL2_X`。
-- `WBU.sv`：LSU、MUL、ALU、BJU 的优先级汇合和写回 ISU；WBU 是寄存器结果的体系
+- `WBU.sv`：LSU、MUL、ALU 的优先级汇合和写回 ISU；WBU 是寄存器结果的体系
   结构完成点。
 
 ### 存储器和外设
@@ -81,17 +82,18 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 `addr/len/wen/sign`、结果 `data` 和目的寄存器 `rd` 组成。所有流水寄存器都应携带
 同一 Commit，结果产生单元只更新 `data`，LSU 只更新访存字段。
 
-`sim/KonataTrace.sv` 在每个有效仿真时钟采样 CPU 暴露的 25 个 lane，生成 Kanata v4
+`sim/KonataTrace.sv` 在每个有效仿真时钟采样 CPU 暴露的 19 个 lane，生成 Kanata v4
 日志。普通单拍单元采用 `U + 模块字`：IFU=`F`、ISU=`S`、
-ALU=`A`、BJU=`J`、MUL=`M`、LSU=`L`、BSE=`B`、EXT=`E`、URT=`U`、WBU=`W`，
-对应 `UF/US/UA/UJ/UL/UB/UE/UU`，多拍乘法使用 `UM0/UM1/UM2`。skid 阶段采用
-`S + 源模块字 + 目的模块字`，当前为 `SFS/SSJ/SJW/SSA/SAW/SSM/SMW/SSL/SLW`。
-FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即 `RJW/RAW/RMW/RLW`；
+ALU=`A`、MUL=`M`、LSU=`L`、BSE=`B`、EXT=`E`、URT=`U`、WBU=`W`，
+对应 `UF/US/UA/UL/UB/UE/UU`，多拍乘法使用 `UM0/UM1/UM2`。skid 阶段采用
+`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SSL/SWS`；功能单元到 WBU
+之间不再插入 skid buffer，直接记录 `RAW/RMW/RLW` register 阶段。
+FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即 `RAW/RMW/RLW`；
 WBU 到 ISU 的完成点使用 `UW`。如果同一拍同时观察到 `UW` 和对应的 `R*W`，
 汇总器按阶段优先级保留 `UW`，因此日志中的 `UW` 覆盖该拍的 register 阶段：
 
 - `I`/`L type=0` 使用 IFU 的 PC、原始指令和预测 NPC 建立操作；
-- IFU、ISU、BJU、ALU、MUL、LSU、BSE/EXT/URT、WBU 及所有额外 skid 项均可形成上述阶段；
+- IFU、ISU、ALU、MUL、LSU、BSE/EXT/URT、WBU 及所有额外 skid 项均可形成上述阶段；
 - 物理完成输出 `R ... 0`，分支 redirect 会对 `flush_cntr` 及之后的活动操作输出
   `R ... 1`；
 - 每 `KONATA_PERIOD` 个 CPU 周期采集开头 `KONATA_SAMPLE` 个周期，默认每 200000
@@ -146,11 +148,12 @@ python3 flow/check_timing.py <timing-summary.rpt>
 
 ## `sim/` Verilator 仿真子项目
 
-默认 `SIMU=1`、`FREQ=230000000`。常用命令：
+默认 `SIMU=1`、`FREQ=190000000`，SRAM 控制目标为 65 MHz。常用命令：
 
 ```bash
 make -C sim lint
-make -C sim fib FREQ=230000000
+make -C sim isa-decode-audit
+make -C sim fib FREQ=190000000
 make -C sim run ARGS="+BSE_HEX=build/fib.mem +CYCLES=10000 +CHECK_FIB"
 make -C sim supervisor-stream
 make -C sim supervisor-mixed
@@ -173,7 +176,7 @@ commit 对照：
 生成四项 RTL Konata 日志（默认 230 MHz 仿真配置）：
 
 ```bash
-make -C sim konata-all FREQ=230000000
+make -C sim konata-all FREQ=190000000
 ```
 
 这会执行 `konata-stream`、`konata-mixed`、`konata-matrix`、`konata-crypto`，并生成

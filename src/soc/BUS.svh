@@ -35,14 +35,17 @@ package BUS;
     } LSU_IFU_t;
 
     typedef struct packed {
-        PC_t     PC;
-        inst_t   inst;
-        gpr_t    rs1;
-        gpr_t    rs2;
-        gpr_t    rd;
-        logic    src2_Rk_Im;
+        PC_t         PC;
+        gpr_t        rs1;
+        gpr_t        rs2;
+        gpr_t        rd;
+        src1_t       src1_type;
+        src2_t       src2_type;
+        Fu_t         Fu;
+        logic [2:0]  OpSub;
+        logic [20:0] imm;
 `ifdef SIMU
-        Commit_t Commit;
+        Commit_t     Commit;
 `endif
     } IFU_ISU_t;
 
@@ -53,15 +56,6 @@ package BUS;
         Commit_t Commit;
 `endif
     } WBU_t;
-
-    typedef struct packed {
-        data_t   src1;
-        data_t   src2;
-        gpr_t    gr;
-`ifdef SIMU
-        Commit_t Commit;
-`endif
-    } ISU_BJU_t;
 
     typedef struct packed {
         OpAlu_t  opalu;
@@ -91,87 +85,6 @@ package BUS;
         Commit_t Commit;
 `endif
     } ISU_LSU_t;
-
-    /*
-
-    typedef struct packed {
-        logic      wen;
-        addr_sub_t addr;
-        strb_t     strb;
-        logic      sign;
-        data_t     wdata;
-        // extra: destination register index (gpr_t) used by LSU/MEM to write back to the correct register
-        gpr_t      extra;
-`ifdef SIMU
-        Commit_t   Commit;
-`endif
-    } MEM_req_t;
-
-    // Memory
-
-  
-    typedef struct packed {
-        logic      wen;
-        addr_sub_t addr;
-        strb_t     strb;
-        logic      sign;
-        data_t     wdata;
-        // extra: destination register index (gpr_t) used by LSU/MEM to write back to the correct register
-        gpr_t      extra;
-`ifdef SIMU
-        Commit_t   Commit;
-`endif
-    } MEM_req_t;
-
-    typedef struct packed {
-        data_t   rdata;
-        gpr_t    extra;
-`ifdef SIMU
-        Commit_t Commit;
-`endif
-    } MEM_rsp_t;
-
-    // Bus
-
-    typedef struct packed {
-        // real_PC: PC_t [22:2] covers only the RAM region (21-bit); see CFG.svh PC_t comments for details.
-        PC_t     real_PC;
-`ifdef SIMU
-        Commit_t Commit;
-`endif
-    } BUS_PC_t;
-
-    typedef MEM_req_t ICU_MEM_t;
-
-    typedef MEM_rsp_t MEM_ICU_t;
-
-    typedef struct packed {
-        PC_t     PC;
-        inst_t   inst;
-`ifdef SIMU
-        Commit_t Commit;
-`endif
-    } IFU_ISU_t;
-
-    typedef struct packed {
-        data_t   src1;
-        data_t   src2;
-        gpr_t    rd;
-`ifdef SIMU
-        Commit_t Commit;
-`endif
-    } ISU_MUL_t;
-
-    typedef struct packed {
-        gpr_t    rd;
-        data_t   data;
-`ifdef SIMU
-        Commit_t Commit;
-`endif
-    } GPR_W_t;
-
-
-*/
 
 endpackage
 

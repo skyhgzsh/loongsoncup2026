@@ -127,11 +127,16 @@ package ISA;
         LsuStW = 3'b110
     } OpLsu_t;
 
+    typedef enum logic [2:0] {
+        BjuBeq = 3'b000,
+        BjuJrl = 3'b100
+    } OpBju_t;
+
     typedef enum logic [1:0] {
         FuAlu = 2'b00,
-        FuLsu = 2'b01,
+        FuBju = 2'b01,
         FuMul = 2'b10,
-        FuBju = 2'b11
+        FuLsu = 2'b11
     } Fu_t;
 
     typedef enum logic [24:22] {MulMul = 3'b100} OpExt_t;
@@ -169,7 +174,7 @@ package ISA;
         PC_t         o21 = {ri, func4, func7, rk};
 
         logic [ 17:2] pc16 = PC[16:2] + o16[16:2];
-        logic [18:17] ee02 = {2{o16[17]}} + pc16[17];
+        logic [18:17] ee02 = {o16[17] & ~pc16[17], o16[17] ^ pc16[17]};
         logic [ 22:2] pc21 = PC + o21;
 
         inst_legal_t unpack;
@@ -195,8 +200,8 @@ package ISA;
 
             // Shift-immediate instructions use the same 12-bit immediate
             // slot; their five-bit immediate is zero-extended.
-            IPT_SLLIW: inst_cmp = {AluImm, AluSll, 7'b0, rk, rj, ri};
-            IPT_SRLIW: inst_cmp = {AluImm, AluSrl, 7'b0, rk, rj, ri};
+            IPT_SLLIW: inst_cmp = {AluImm, AluSll, func7, rk, rj, ri};
+            IPT_SRLIW: inst_cmp = {AluImm, AluSrl, func7, rk, rj, ri};
 
             IPT_ADDIW: inst_cmp = {AluImm, AluAdd, m12, rj, ri};
             IPT_ANDI:  inst_cmp = {AluImm, AluAnd, m12, rj, ri};
@@ -215,25 +220,15 @@ package ISA;
 
             // B/BL: JpILk[0/1], with k carrying the target high bit.  The
             // low field retains the architectural link register (r0/r1).
-            IPT_B: begin
-                inst_cmp = {2'b01, 1'b0, pc21[17], pc21[16:2], pc21[22:18], 5'b0};
-            end
-            IPT_BL: begin
-                inst_cmp = {2'b01, 1'b0, pc21[17], pc21[16:2], pc21[22:18], 5'b1};
-            end
+            IPT_B:  inst_cmp = {2'b01, 1'b0, pc21[17], pc21[16:2], pc21[22:18], 5'b0};
+            IPT_BL: inst_cmp = {2'b01, 1'b0, pc21[17], pc21[16:2], pc21[22:18], 5'b1};
 
             // JIRL: JpRLk[0/1], with k carrying the offset sign bit.
-            IPT_JIRL: begin
-                inst_cmp = {2'b01, 1'b1, o16[17], o16[16:2], rj, ri};
-            end
+            IPT_JIRL: inst_cmp = {2'b01, 1'b1, o16[17], o16[16:2], rj, ri};
 
             // The branch categories encode the old ee02 prediction state.
-            IPT_BEQ: begin
-                inst_cmp = {2'b10, ee02, pc16[16:7], ri, rj, pc16[6:2]};
-            end
-            IPT_BNE: begin
-                inst_cmp = {2'b11, ee02, pc16[16:7], ri, rj, pc16[6:2]};
-            end
+            IPT_BEQ: inst_cmp = {2'b10, ee02, pc16[16:7], ri, rj, pc16[6:2]};
+            IPT_BNE: inst_cmp = {2'b11, ee02, pc16[16:7], ri, rj, pc16[6:2]};
 
             default: begin
                 inst_cmp = 'x;
@@ -251,114 +246,130 @@ package ISA;
     endfunction
 
     //==========================================================================
-    // Predict NPC
+    // Decode
     //==========================================================================
 
-    function automatic PC_t pred_NPC(input inst_t inst, input PC_t PC);
-        Cate_t cate = Cate_t'(inst[28:25]);
+    typedef enum logic {
+        S1_Rs1,
+        S1_PC
+    } src1_t;
 
-        PC_t APC = PC + 1;
+    typedef enum logic [1:0] {
+        S2_Rs2,
+        S2_4,
+        S2_ImmL,
+        S2_ImmH
+    } src2_t;
+
+    typedef struct packed {
+        gpr_t        rs1;
+        gpr_t        rs2;
+        gpr_t        rd;
+        src1_t       src1_type;
+        src2_t       src2_type;
+        Fu_t         Fu;
+        logic [2:0]  OpSub;
+        logic [20:0] imm;
+        PC_t         NPC;
+    } inst_dec_t;
+
+    function automatic inst_dec_t inst_decode(input inst_t inst, PC_t PC);
+        inst_dec_t inst_dec;
+
+        gpr_t ri = inst[4:0];
+        gpr_t rj = inst[9:5];
+        gpr_t rk = inst[14:10];
+
+        PC_t APC = PC + PC_t'(1);
         PC_t BPC = {PC[22:17] + {{5{inst[26]}}, inst[25]}, inst[24:15], inst[4:0]};
         PC_t CPC = {inst[9:5], inst[25], inst[24:10]};
 
-        unique0 case (cate) inside
-            // B/BL are PC-relative and carry their absolute compressed target.
-            JpILk0, JpILk1: return CPC;
+        inst_dec.rs1       = rj;
+        inst_dec.rs2       = 0;
+        inst_dec.rd        = ri;
+        inst_dec.src1_type = S1_Rs1;
+        inst_dec.src2_type = S2_Rs2;
+        inst_dec.Fu        = FuBju;
+        inst_dec.OpSub     = inst[24:22];
+        inst_dec.imm       = {{9{inst[21]}}, inst[21:10]};
+        inst_dec.NPC       = APC;
 
-            // BNE is predicted taken except for the PC-add high-immediate
-            // collision category, which is represented by PcAdHi.
-            BneKp0, BneAd1, BneSb1: return BPC;
-
-            default: return APC;
-        endcase
-    endfunction
-
-    //==========================================================================
-    // Pre Decode
-    //==========================================================================
-
-    typedef struct packed {
-        gpr_t       ri;
-        gpr_t       rj;
-        gpr_t       rk;
-        logic       src1_Rj;
-        logic       src2_Rk_Im;
-        logic       dst_Rd;
-        Cate_t      cate;
-        logic [2:0] OpSub;
-        Fu_t        Fu;
-        data_t      imm;
-        PC_t        bju_PC_add;
-    } inst_dec_t;
-
-    function automatic inst_dec_t pre_decode(input inst_t inst);
-        inst_dec_t inst_dec;
-
-        inst_dec.ri = inst[4:0];
-        inst_dec.rj = inst[9:5];
-        inst_dec.rk = inst[14:10];
-
-        inst_dec.src1_Rj    = 1;
-        inst_dec.src2_Rk_Im = 0;
-        inst_dec.dst_Rd     = 1;
-
-        inst_dec.OpSub = inst[24:22];
-        inst_dec.Fu    = FuBju;
-
-        inst_dec.bju_PC_add = 1;
-        inst_dec.imm        = 4;
-
-        inst_dec.cate = Cate_t'(inst[28:25]);
-
-        unique case (inst_dec.cate) inside
+        unique case (Cate_t'(inst[28:25])) inside
             AluReg: begin
-                inst_dec.src2_Rk_Im = 1;
-                inst_dec.Fu         = FuAlu;
+                inst_dec.rs2       = rk;
+                inst_dec.src1_type = S1_Rs1;
+                inst_dec.src2_type = S2_Rs2;
+                inst_dec.Fu        = FuAlu;
             end
             AluImm: begin
-                inst_dec.Fu = FuAlu;
-                unique case (OpAlu_t'(inst_dec.OpSub)) inside
-                    AluAdd, AluSub, AluSlt:                 inst_dec.imm = {{20{inst[21]}}, inst[21:10]};
-                    AluAnd, AluBor, AluXor, AluSll, AluSrl: inst_dec.imm = {20'b0, inst[21:10]};
+                inst_dec.src1_type = S1_Rs1;
+                inst_dec.src2_type = S2_ImmL;
+                inst_dec.Fu        = FuAlu;
+                unique0 case (OpAlu_t'(inst_dec.OpSub)) inside
+                    AluAnd, AluBor, AluXor: inst_dec.imm = {9'b0, inst[21:10]};
+                    default:                ;
                 endcase
             end
             LduStu: begin
-                if (inst[24]) begin  // store
-                    inst_dec.dst_Rd     = 0;
-                    inst_dec.src2_Rk_Im = 1;
-                    inst_dec.imm        = {{20{inst[21]}}, inst[21:15], inst[4:0]};
-                end
-                else begin
-                    inst_dec.imm = {{20{inst[21]}}, inst[21:10]};
-                end
                 inst_dec.Fu = FuLsu;
+                if (inst[24]) begin  // store
+                    inst_dec.rd  = 0;
+                    inst_dec.rs2 = rk;
+                    inst_dec.imm = {{9{inst[21]}}, inst[21:15], ri};
+                end
             end
             LudMul: begin
-                inst_dec.src2_Rk_Im = 1;
-                inst_dec.Fu         = FuMul;
+                inst_dec.rs2 = rk;
+                inst_dec.Fu  = FuMul;
             end
             JpILk0, JpILk1: begin  // B/BL
-                inst_dec.src1_Rj = 0;
+                inst_dec.rs1       = 0;
+                inst_dec.src1_type = S1_PC;
+                inst_dec.src2_type = S2_4;
+                inst_dec.Fu        = FuAlu;
+                inst_dec.OpSub     = AluAdd;
+                inst_dec.NPC       = CPC;
             end
             JpRLk0, JpRLk1: begin  // JIRL
-                inst_dec.bju_PC_add = {{6{inst[25]}}, inst[24:10]};
+                inst_dec.src1_type = S1_PC;
+                inst_dec.src2_type = S2_4;
+                inst_dec.Fu        = FuBju;
+                inst_dec.OpSub     = BjuJrl;
+                inst_dec.imm       = {{6{inst[25]}}, inst[24:10]};
             end
-            BeqKp0, BeqAd1, BeqSb1: begin
-                inst_dec.dst_Rd     = 0;
-                inst_dec.src2_Rk_Im = 1;
-                inst_dec.bju_PC_add = {{5{inst[26]}}, inst[25], inst[24:15], inst[4:0]};
+            BeqKp0, BeqAd1, BeqSb1: begin  // BEQ
+                inst_dec.rd    = 0;
+                inst_dec.rs2   = rk;
+                inst_dec.Fu    = FuBju;
+                inst_dec.OpSub = BjuBeq;
+                inst_dec.imm   = {{5{inst[26]}}, inst[25], inst[24:15], inst[4:0]};
             end
             BneKp0, BneAd1, BneSb1: begin
-                inst_dec.dst_Rd     = 0;
-                inst_dec.src2_Rk_Im = 1;
+                inst_dec.rd    = 0;
+                inst_dec.rs2   = rk;
+                inst_dec.Fu    = FuBju;
+                inst_dec.OpSub = BjuBeq;
+                // BNE is predicted taken.  On equality, redirect back to the
+                // sequential PC.  Keep the low-part addition explicitly at
+                // PC_t width so the carry into PC[17] is retained.
+                inst_dec.imm   = PC_t'({6'b0, PC[16:2]}) + PC_t'(1);
+                inst_dec.NPC   = BPC;
             end
             LoadHi: begin
-                inst_dec.src1_Rj = 0;
-                inst_dec.imm     = {inst[24:5], 12'b0};
+                inst_dec.rs1       = 0;
+                inst_dec.src1_type = S1_Rs1;
+                inst_dec.src2_type = S2_ImmH;
+                inst_dec.Fu        = FuAlu;
+                inst_dec.OpSub     = AluAdd;
+                inst_dec.imm       = {1'b0, inst[24:5]};
             end
             PcAdHi: begin
-                inst_dec.src1_Rj = 0;
-                inst_dec.imm     = {inst[24:5], 12'b0};
+                inst_dec.rs1       = 0;
+                inst_dec.src1_type = S1_PC;
+                inst_dec.src2_type = S2_ImmH;
+                inst_dec.Fu        = FuAlu;
+                inst_dec.OpSub     = AluAdd;
+                inst_dec.imm       = {1'b0, inst[24:5]};
             end
         endcase
 

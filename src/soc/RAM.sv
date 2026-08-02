@@ -26,17 +26,19 @@ module RAM (
     output LSU_IFU_t RAM_IFU_data,
     input  logic     IFU_RAM_ready,
 
+`ifdef SIMU
+    output logic    trace_isu_valid,
+    output logic    trace_store_done,
+    output Commit_t trace_commit,
+`endif
+
     input  logic     ISU_RAM_valid,
     input  ISU_LSU_t ISU_RAM_data,
     output logic     RAM_ISU_ready,
     output logic     RAM_ISU_valid,
     output WBU_t     RAM_ISU_data,
     input  logic     ISU_RAM_ready
-`ifdef SIMU
-    , output logic    trace_isu_valid
-    , output logic    trace_store_done
-    , output Commit_t trace_commit
-`endif
+
 );
 
     typedef enum logic [1:0] {
@@ -61,13 +63,13 @@ module RAM (
     gpr_t      req_gr;
 
 `ifdef SIMU
-    Commit_t   req_Commit;
+    Commit_t req_Commit;
 `endif
 
-    logic      req_fire;
-    logic      req_done;
-    logic      rsp_ready;
-    data_t     rsp_data;
+    logic  req_fire;
+    logic  req_done;
+    logic  rsp_ready;
+    data_t rsp_data;
 
     always_comb begin
         // IFU wins when both request streams target this RAM.  The losing
@@ -75,8 +77,9 @@ module RAM (
         RAM_IFU_ready = !rst && state == state_idle;
         RAM_ISU_ready = !rst && state == state_idle && !IFU_RAM_valid;
 
-        req_fire = (IFU_RAM_valid && RAM_IFU_ready) ||
-                   (ISU_RAM_valid && RAM_ISU_ready);
+        req_fire = (IFU_RAM_valid && RAM_IFU_ready) || (ISU_RAM_valid && RAM_ISU_ready);
+
+        req_sign = 1;
 
         RAM_valid = !rst && state == state_work;
         RAM_addr  = req_addr;
@@ -90,31 +93,21 @@ module RAM (
         rsp_ready = req_isu ? ISU_RAM_ready : IFU_RAM_ready;
 
         unique0 case (req_be_n)
-            4'b1110: rsp_data = req_sign ? {{24{rsp_rdata[7]}},
-                                             rsp_rdata[7:0]} :
-                                            {24'b0, rsp_rdata[7:0]};
-            4'b1101: rsp_data = req_sign ? {{24{rsp_rdata[15]}},
-                                             rsp_rdata[15:8]} :
-                                            {24'b0, rsp_rdata[15:8]};
-            4'b1011: rsp_data = req_sign ? {{24{rsp_rdata[23]}},
-                                             rsp_rdata[23:16]} :
-                                            {24'b0, rsp_rdata[23:16]};
-            4'b0111: rsp_data = req_sign ? {{24{rsp_rdata[31]}},
-                                             rsp_rdata[31:24]} :
-                                            {24'b0, rsp_rdata[31:24]};
+            4'b1110: rsp_data = req_sign ? {{24{rsp_rdata[7]}}, rsp_rdata[7:0]} : {24'b0, rsp_rdata[7:0]};
+            4'b1101: rsp_data = req_sign ? {{24{rsp_rdata[15]}}, rsp_rdata[15:8]} : {24'b0, rsp_rdata[15:8]};
+            4'b1011: rsp_data = req_sign ? {{24{rsp_rdata[23]}}, rsp_rdata[23:16]} : {24'b0, rsp_rdata[23:16]};
+            4'b0111: rsp_data = req_sign ? {{24{rsp_rdata[31]}}, rsp_rdata[31:24]} : {24'b0, rsp_rdata[31:24]};
             default: rsp_data = rsp_rdata;
         endcase
 
-        RAM_IFU_data = '0;
         RAM_IFU_data.data = rsp_rdata;
 
-        RAM_ISU_data = '0;
         RAM_ISU_data.data = rsp_data;
-        RAM_ISU_data.gr = req_gr;
+        RAM_ISU_data.gr   = req_gr;
 `ifdef SIMU
-        RAM_IFU_data.Commit = req_Commit;
+        RAM_IFU_data.Commit      = req_Commit;
         RAM_IFU_data.Commit.data = rsp_rdata;
-        RAM_ISU_data.Commit = req_Commit;
+        RAM_ISU_data.Commit      = req_Commit;
         RAM_ISU_data.Commit.data = rsp_data;
 
         trace_isu_valid  = !rst && req_isu && state != state_idle;
@@ -142,7 +135,6 @@ module RAM (
             rsp_rdata <= '0;
             req_write <= 1'b0;
             req_isu   <= 1'b0;
-            req_sign  <= 1'b0;
             req_gr    <= '0;
 `ifdef SIMU
             req_Commit <= '0;
@@ -161,23 +153,19 @@ module RAM (
                             req_be_n  <= 4'b0000;
                             req_write <= 1'b0;
                             req_isu   <= 1'b0;
-                            req_sign  <= 1'b0;
                             req_gr    <= '0;
 `ifdef SIMU
                             req_Commit <= IFU_RAM_data.Commit;
 `endif
                         end
                         else begin
-                            req_addr  <= ISU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-                            req_write <= ISU_RAM_data.oplsu inside {LsuStB, LsuStW};
-                            req_isu   <= 1'b1;
-                            req_sign  <= ISU_RAM_data.oplsu == LsuLdB;
-                            req_gr    <= ISU_RAM_data.gr;
-                            req_wdata <= ISU_RAM_data.data <<
-                                         {ISU_RAM_data.addr[ADDR_L-1:0], 3'b0};
-                            req_be_n  <= ISU_RAM_data.oplsu inside {LsuLdW, LsuStW}
-                                       ? 4'b0000
-                                       : ~(4'b0001 << ISU_RAM_data.addr[ADDR_L-1:0]);
+                            req_addr <= ISU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
+                            req_write <= ISU_RAM_data.oplsu[2];
+                            req_isu <= 1'b1;
+                            req_gr <= ISU_RAM_data.gr;
+                            req_wdata <= ISU_RAM_data.data << {ISU_RAM_data.addr[ADDR_L-1:0], 3'b0};
+                            req_be_n <= ISU_RAM_data.oplsu[1] ? 4'b0000 :
+                                ~(4'b0001 << ISU_RAM_data.addr[ADDR_L-1:0]);
 `ifdef SIMU
                             req_Commit <= ISU_RAM_data.Commit;
 `endif
@@ -192,7 +180,7 @@ module RAM (
                         end
                         else begin
                             rsp_rdata <= RAM_rdata;
-                            state <= state_send;
+                            state     <= state_send;
                         end
                     end
                     else begin

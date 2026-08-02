@@ -11,13 +11,15 @@ module SKD #(
     input  T     in_data,
     output logic in_ready,
 
+`ifdef SIMU
+    output logic trace_skd_valid,
+    output T     trace_skd_data,
+`endif
+
     output logic out_valid,
     output T     out_data,
     input  logic out_ready
-`ifdef SIMU
-    , output logic trace_skd_valid
-    , output T     trace_skd_data
-`endif
+
 );
 
     T     reg_data;

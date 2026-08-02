@@ -56,12 +56,12 @@ package CFG;
 `ifdef FREQ
     localparam int CLK_FREQ = `FREQ;
 `else
-    localparam int CLK_FREQ = 230_000_000;
+    localparam int CLK_FREQ = 190_000_000;
 `endif
 
-    // SRAM empirically reaches ~60 MHz;
+    // SRAM controller target frequency.
 
-    localparam int RAM_FREQ = 60_000_000;
+    localparam int RAM_FREQ = 65_000_000;
 
     //==========================================================================
     // Calculated
@@ -127,11 +127,11 @@ package CFG;
 `ifdef SIMU
     typedef struct packed {
         // basic
-        logic [31:0] cntr;  // PCU, ICU, BJU
-        logic [31:0] PC;    // PCU, ICU, BJU
+        logic [31:0] cntr;  // PCU, ICU, redirect
+        logic [31:0] PC;    // PCU, ICU, redirect
         logic [31:0] inst;  // ICU
         // exec
-        logic [31:0] NPC;   // ICU, BJU
+        logic [31:0] NPC;   // ICU, redirect
         logic [31:0] addr;  // LSU
         logic [2:0]  len;   // LSU
         logic        wen;   // LSU
@@ -148,27 +148,21 @@ package CFG;
         KonataIFU,
         KonataSKD_IFU_ISU,
         KonataISU,
-        KonataSKD_ISU_BJU,
-        KonataBJU,
-        KonataSKD_BJU_WBU,
-        KonataREG_BJU_WBU,
         KonataSKD_ISU_ALU,
         KonataALU,
-        KonataSKD_ALU_WBU,
         KonataREG_ALU_WBU,
         KonataSKD_ISU_MUL,
         KonataMUL0,
         KonataMUL1,
         KonataMUL2,
-        KonataSKD_MUL_WBU,
         KonataREG_MUL_WBU,
         KonataSKD_ISU_LSU,
         KonataLSU,
         KonataBSE,
         KonataEXT,
         KonataURT,
-        KonataSKD_LSU_WBU,
         KonataREG_LSU_WBU,
+        KonataSKD_WBU_ISU,
         KonataWBU
     } KonataStage_t;
 
@@ -178,7 +172,7 @@ package CFG;
         Commit_t      Commit;
     } KonataLane_t;
 
-    localparam int KONATA_LANE_COUNT = 25;
+    localparam int KONATA_LANE_COUNT = 19;
 `endif
 
 endpackage

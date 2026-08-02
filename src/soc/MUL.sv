@@ -12,15 +12,17 @@ module MUL (
     input  ISU_MUL_t ISU_MUL_data,
     output logic     MUL_ISU_ready,
 
+`ifdef SIMU
+    output logic    trace_s0_valid,
+    output Commit_t trace_s0_commit,
+    output logic    trace_s1_valid,
+    output Commit_t trace_s1_commit,
+`endif
+
     output logic MUL_WBU_valid,
     output WBU_t MUL_WBU_data,
     input  logic WBU_MUL_ready
-`ifdef SIMU
-    , output logic    trace_s0_valid
-    , output Commit_t trace_s0_commit
-    , output logic    trace_s1_valid
-    , output Commit_t trace_s1_commit
-`endif
+
 );
 
     logic         reg_s0_valid;
@@ -84,8 +86,7 @@ module MUL (
         s0_ready      = !reg_s0_valid || s1_ready;
         MUL_ISU_ready = !rst && s0_ready;
 
-        MUL_WBU_valid = !rst && reg_s1_valid;
-        MUL_WBU_data  = '0;
+        MUL_WBU_valid     = !rst && reg_s1_valid;
         MUL_WBU_data.data = {s1_ahbl + s1_albh + s1_albl[31:18], s1_albl[17:0]};
         MUL_WBU_data.gr   = s1_gr;
 `ifdef SIMU

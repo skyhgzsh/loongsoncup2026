@@ -8,8 +8,8 @@ import CFG::*;
 // Board-level SoC top.  CPU owns the complete memory and UART path; this
 // wrapper only supplies the generated clock/reset and preserves board pins.
 module thinpad_top (
-    input  wire        clk_50M,
-    input  wire        reset_btn,
+    input wire clk_50M,
+    input wire reset_btn,
 
     inout  wire [31:0] base_ram_data,
     output wire [19:0] base_ram_addr,
@@ -33,19 +33,19 @@ module thinpad_top (
     wire rst;
 
 `ifdef SIMU
-    logic    commit_valid_bse;
-    Commit_t commit_bse;
-    logic    commit_valid_ext;
-    Commit_t commit_ext;
-    logic    commit_valid_urt;
-    Commit_t commit_urt;
-    logic    commit_valid_nul;
-    Commit_t commit_nul;
-    logic    commit_valid_wbu;
-    Commit_t commit_wbu;
-    KonataLane_t konata_lanes [0:KONATA_LANE_COUNT-1];
-    logic    konata_flush_valid;
-    logic [31:0] konata_flush_cntr;
+    logic               commit_valid_bse;
+    Commit_t            commit_bse;
+    logic               commit_valid_ext;
+    Commit_t            commit_ext;
+    logic               commit_valid_urt;
+    Commit_t            commit_urt;
+    logic               commit_valid_nul;
+    Commit_t            commit_nul;
+    logic               commit_valid_wbu;
+    Commit_t            commit_wbu;
+    KonataLane_t        konata_lanes       [0:KONATA_LANE_COUNT-1];
+    logic               konata_flush_valid;
+    logic        [31:0] konata_flush_cntr;
 `endif
 
 `ifdef SIMU
@@ -77,8 +77,8 @@ module thinpad_top (
 `endif
 
     CPU u_CPU (
-        .clk(clk),
-        .rst(rst),
+          .clk               (clk),
+          .rst               (rst),
         .base_ram_data,
         .base_ram_addr,
         .base_ram_be_n,
@@ -93,20 +93,20 @@ module thinpad_top (
         .ext_ram_we_n,
         .txd,
         .rxd
-`ifdef SIMU
-        ,.commit_valid_bse(commit_valid_bse)
-        ,.commit_bse      (commit_bse)
-        ,.commit_valid_ext(commit_valid_ext)
-        ,.commit_ext      (commit_ext)
-        ,.commit_valid_urt(commit_valid_urt)
-        ,.commit_urt      (commit_urt)
-        ,.commit_valid_nul(commit_valid_nul)
-        ,.commit_nul      (commit_nul)
-        ,.commit_valid_wbu(commit_valid_wbu)
-        ,.commit_wbu      (commit_wbu)
-        ,.konata_lanes    (konata_lanes)
-        ,.konata_flush_valid(konata_flush_valid)
-        ,.konata_flush_cntr (konata_flush_cntr)
+`ifdef SIMU,
+          .commit_valid_bse  (commit_valid_bse)
+        , .commit_bse        (commit_bse)
+        , .commit_valid_ext  (commit_valid_ext)
+        , .commit_ext        (commit_ext)
+        , .commit_valid_urt  (commit_valid_urt)
+        , .commit_urt        (commit_urt)
+        , .commit_valid_nul  (commit_valid_nul)
+        , .commit_nul        (commit_nul)
+        , .commit_valid_wbu  (commit_valid_wbu)
+        , .commit_wbu        (commit_wbu)
+        , .konata_lanes      (konata_lanes)
+        , .konata_flush_valid(konata_flush_valid)
+        , .konata_flush_cntr (konata_flush_cntr)
 `endif
     );
 

@@ -12,15 +12,27 @@ if {![string is double -strict $freq_mhz] || [expr {$freq_mhz <= 0.0}]} {
     puts stderr "ERROR: FREQ_MHZ must be a positive number, got '$freq_mhz'"
     exit 2
 }
+# Keep the XCI text stable across invocations (Vivado otherwise writes the
+# same value with a different number of trailing zeroes).
+set freq_mhz [format "%.6f" $freq_mhz]
 
 set repo_root [file normalize [file join [file dirname [info script]] .. ..]]
 set ip_root [file join $repo_root src soc xilinx_ip]
 set ip_dir  [file join $ip_root clk_boost]
+# Generate in a private staging directory first.  `create_ip` may leave
+# simulation netlists, synthesis targets, and auxiliary metadata beside the
+# XCI; those files are derived products and must not become RTL sources when
+# the normal project flow recursively scans this tree.
+set stage_root [file join $repo_root .clk_boost_ipgen]
+set stage_dir  [file join $stage_root clk_boost]
 set part xc7a200tfbg676-2
 
-# This directory is dedicated to the generated clk_boost IP.
+# Keep the checked-in IP directory deterministic: only the XCI/XCIX
+# description is copied there after generation.
 file delete -force $ip_dir
+file delete -force $stage_root
 file mkdir $ip_root
+file mkdir $stage_root
 
 create_project -in_memory -part $part
 
@@ -30,7 +42,7 @@ create_ip \
     -library ip \
     -version 6.0 \
     -module_name clk_boost \
-    -dir $ip_root
+    -dir $stage_root
 
 set_property -dict [list \
     CONFIG.PRIM_IN_FREQ {50.000} \
@@ -45,9 +57,24 @@ set_property -dict [list \
     CONFIG.LOCKED_PORT {locked} \
 ] [get_ips clk_boost]
 
-# Keep only the IP configuration in the source tree. The standard project flow
-# generates output products in its IP run; pre-generating them here makes the
-# recursive RTL scan treat clk_wiz implementation files as design sources.
+# Keep only the IP configuration in the source tree.  The standard project
+# flow generates output products in its own run directory; copying anything
+# else here makes the recursive RTL scan treat clk_wiz implementation files as
+# design sources.
+set descriptions [concat \
+    [glob -nocomplain -types f [file join $stage_dir *.xci]] \
+    [glob -nocomplain -types f [file join $stage_dir *.xcix]]]
+if {[llength $descriptions] == 0} {
+    puts stderr "ERROR: clk_boost generation did not produce an XCI/XCIX description"
+    close_project
+    file delete -force $stage_root
+    exit 1
+}
+file mkdir $ip_dir
+foreach description $descriptions {
+    file copy -force $description [file join $ip_dir [file tail $description]]
+}
+file delete -force $stage_root
 
 puts "Generated clk_boost IP at $ip_dir"
 puts "Requested output frequency: ${freq_mhz} MHz"

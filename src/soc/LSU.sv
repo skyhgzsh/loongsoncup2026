@@ -105,92 +105,92 @@ module LSU (
     strb_t     ext_ram_be_n_i;
     data_t     ext_ram_rdata;
 
-    logic      bse_ifu_req_valid;
+    logic     bse_ifu_req_valid;
     IFU_LSU_t bse_ifu_req_data;
-    logic      bse_ifu_req_ready;
-    logic      bse_ifu_rsp_valid;
+    logic     bse_ifu_req_ready;
+    logic     bse_ifu_rsp_valid;
     LSU_IFU_t bse_ifu_rsp_data;
-    logic      bse_ifu_rsp_ready;
+    logic     bse_ifu_rsp_ready;
 
-    logic      ext_ifu_req_valid;
+    logic     ext_ifu_req_valid;
     IFU_LSU_t ext_ifu_req_data;
-    logic      ext_ifu_req_ready;
-    logic      ext_ifu_rsp_valid;
+    logic     ext_ifu_req_ready;
+    logic     ext_ifu_rsp_valid;
     LSU_IFU_t ext_ifu_rsp_data;
-    logic      ext_ifu_rsp_ready;
+    logic     ext_ifu_rsp_ready;
 
-    logic      bse_isu_req_valid;
+    logic     bse_isu_req_valid;
     ISU_LSU_t bse_isu_req_data;
-    logic      bse_isu_req_ready;
-    logic      bse_isu_rsp_valid;
-    WBU_t      bse_isu_rsp_data;
-    logic      bse_isu_rsp_ready;
+    logic     bse_isu_req_ready;
+    logic     bse_isu_rsp_valid;
+    WBU_t     bse_isu_rsp_data;
+    logic     bse_isu_rsp_ready;
 
-    logic      ext_isu_req_valid;
+    logic     ext_isu_req_valid;
     ISU_LSU_t ext_isu_req_data;
-    logic      ext_isu_req_ready;
-    logic      ext_isu_rsp_valid;
-    WBU_t      ext_isu_rsp_data;
-    logic      ext_isu_rsp_ready;
+    logic     ext_isu_req_ready;
+    logic     ext_isu_rsp_valid;
+    WBU_t     ext_isu_rsp_data;
+    logic     ext_isu_rsp_ready;
 
 `ifdef SIMU
-    logic    bse_trace_store_done;
-    logic    ext_trace_store_done;
+    logic bse_trace_store_done;
+    logic ext_trace_store_done;
 `endif
 
     BSE u_BSE (
         .clk,
         .rst,
-        .RAM_valid     (bse_ram_valid),
-        .RAM_addr      (bse_ram_addr),
-        .RAM_wen       (bse_ram_wen),
-        .RAM_wdata     (bse_ram_wdata),
-        .RAM_be_n      (bse_ram_be_n),
-        .RAM_rdata     (bse_ram_rdata),
-        .IFU_RAM_valid (bse_ifu_req_valid),
-        .IFU_RAM_data  (bse_ifu_req_data),
-        .RAM_IFU_ready (bse_ifu_req_ready),
-        .RAM_IFU_valid (bse_ifu_rsp_valid),
-        .RAM_IFU_data  (bse_ifu_rsp_data),
-        .IFU_RAM_ready (bse_ifu_rsp_ready),
-        .ISU_RAM_valid (bse_isu_req_valid),
-        .ISU_RAM_data  (bse_isu_req_data),
-        .RAM_ISU_ready (bse_isu_req_ready),
-        .RAM_ISU_valid (bse_isu_rsp_valid),
-        .RAM_ISU_data  (bse_isu_rsp_data),
-        .ISU_RAM_ready (bse_isu_rsp_ready)
-`ifdef SIMU
-        ,.trace_isu_valid (trace_bse_valid)
-        ,.trace_store_done(bse_trace_store_done)
-        ,.trace_commit     (trace_bse_commit)
+          .RAM_valid       (bse_ram_valid),
+          .RAM_addr        (bse_ram_addr),
+          .RAM_wen         (bse_ram_wen),
+          .RAM_wdata       (bse_ram_wdata),
+          .RAM_be_n        (bse_ram_be_n),
+          .RAM_rdata       (bse_ram_rdata),
+          .IFU_RAM_valid   (bse_ifu_req_valid),
+          .IFU_RAM_data    (bse_ifu_req_data),
+          .RAM_IFU_ready   (bse_ifu_req_ready),
+          .RAM_IFU_valid   (bse_ifu_rsp_valid),
+          .RAM_IFU_data    (bse_ifu_rsp_data),
+          .IFU_RAM_ready   (bse_ifu_rsp_ready),
+          .ISU_RAM_valid   (bse_isu_req_valid),
+          .ISU_RAM_data    (bse_isu_req_data),
+          .RAM_ISU_ready   (bse_isu_req_ready),
+          .RAM_ISU_valid   (bse_isu_rsp_valid),
+          .RAM_ISU_data    (bse_isu_rsp_data),
+          .ISU_RAM_ready   (bse_isu_rsp_ready)
+`ifdef SIMU,
+          .trace_isu_valid (trace_bse_valid)
+        , .trace_store_done(bse_trace_store_done)
+        , .trace_commit    (trace_bse_commit)
 `endif
     );
 
     EXT u_EXT (
         .clk,
         .rst,
-        .RAM_valid     (ext_ram_valid),
-        .RAM_addr      (ext_ram_addr_i),
-        .RAM_wen       (ext_ram_wen),
-        .RAM_wdata     (ext_ram_wdata),
-        .RAM_be_n      (ext_ram_be_n_i),
-        .RAM_rdata     (ext_ram_rdata),
-        .IFU_RAM_valid (ext_ifu_req_valid),
-        .IFU_RAM_data  (ext_ifu_req_data),
-        .RAM_IFU_ready (ext_ifu_req_ready),
-        .RAM_IFU_valid (ext_ifu_rsp_valid),
-        .RAM_IFU_data  (ext_ifu_rsp_data),
-        .IFU_RAM_ready (ext_ifu_rsp_ready),
-        .ISU_RAM_valid (ext_isu_req_valid),
-        .ISU_RAM_data  (ext_isu_req_data),
-        .RAM_ISU_ready (ext_isu_req_ready),
-        .RAM_ISU_valid (ext_isu_rsp_valid),
-        .RAM_ISU_data  (ext_isu_rsp_data),
-        .ISU_RAM_ready (ext_isu_rsp_ready)
-`ifdef SIMU
-        ,.trace_isu_valid (trace_ext_valid)
-        ,.trace_store_done(ext_trace_store_done)
-        ,.trace_commit     (trace_ext_commit)
+          .RAM_valid       (ext_ram_valid),
+          .RAM_addr        (ext_ram_addr_i),
+          .RAM_wen         (ext_ram_wen),
+          .RAM_wdata       (ext_ram_wdata),
+          .RAM_be_n        (ext_ram_be_n_i),
+          .RAM_rdata       (ext_ram_rdata),
+          .IFU_RAM_valid   (ext_ifu_req_valid),
+          .IFU_RAM_data    (ext_ifu_req_data),
+          .RAM_IFU_ready   (ext_ifu_req_ready),
+          .RAM_IFU_valid   (ext_ifu_rsp_valid),
+          .RAM_IFU_data    (ext_ifu_rsp_data),
+          .IFU_RAM_ready   (ext_ifu_rsp_ready),
+          .ISU_RAM_valid   (ext_isu_req_valid),
+          .ISU_RAM_data    (ext_isu_req_data),
+          .RAM_ISU_ready   (ext_isu_req_ready),
+          .RAM_ISU_valid   (ext_isu_rsp_valid),
+          .RAM_ISU_data    (ext_isu_rsp_data),
+          .ISU_RAM_ready   (ext_isu_rsp_ready)
+`ifdef SIMU,
+          .trace_isu_valid (trace_ext_valid)
+        , .trace_store_done(ext_trace_store_done)
+        , .trace_commit    (trace_ext_commit)
 `endif
     );
 
@@ -261,19 +261,23 @@ module LSU (
     // IFU responses are ordered at this single mux.  A non-selected response
     // keeps valid asserted in its controller until the mux accepts it.
     always_comb begin
-        LSU_IFU_valid = 1'b0;
-        LSU_IFU_data  = '0;
-        bse_ifu_rsp_ready = 1'b0;
-        ext_ifu_rsp_ready = 1'b0;
 
         if (bse_ifu_rsp_valid) begin
-            LSU_IFU_valid = 1'b1;
-            LSU_IFU_data  = bse_ifu_rsp_data;
+            LSU_IFU_valid     = 1'b1;
+            LSU_IFU_data      = bse_ifu_rsp_data;
             bse_ifu_rsp_ready = IFU_LSU_ready;
+            ext_ifu_rsp_ready = 0;
         end
         else if (ext_ifu_rsp_valid) begin
-            LSU_IFU_valid = 1'b1;
-            LSU_IFU_data  = ext_ifu_rsp_data;
+            LSU_IFU_valid     = 1'b1;
+            LSU_IFU_data      = ext_ifu_rsp_data;
+            bse_ifu_rsp_ready = IFU_LSU_ready;
+            ext_ifu_rsp_ready = IFU_LSU_ready;
+        end
+        else begin
+            LSU_IFU_valid     = 1'b0;
+            LSU_IFU_data      = ext_ifu_rsp_data;
+            bse_ifu_rsp_ready = IFU_LSU_ready;
             ext_ifu_rsp_ready = IFU_LSU_ready;
         end
     end
@@ -282,29 +286,29 @@ module LSU (
     // UART response slot
     //=========================================================================
 
-    logic       uart_req_valid;
-    logic       uart_req_ready;
-    logic       uart_req_fire;
-    logic       uart_rsp_valid;
-    WBU_t       uart_rsp_data;
-    logic       uart_rsp_ready;
-    logic       uart_rsp_fire;
-    logic [24:0] uart_addr;
-    logic [5:0] uart_offset;
-    logic       uart_data_access;
-    logic       uart_req_data;
-    logic       uart_req_ctrl;
-    logic       uart_req_stat;
-    logic [7:0] uart_wbyte;
-    logic       uart_tx_on;
-    logic       uart_tx_start;
-    logic [7:0] uart_tx_data;
-    logic       uart_txd_raw;
-    logic       uart_tx_busy;
-    logic       uart_rx_ready;
-    logic       uart_rx_clear;
-    logic [7:0] uart_rx_data;
-    data_t      uart_read_data;
+    logic         uart_req_valid;
+    logic         uart_req_ready;
+    logic         uart_req_fire;
+    logic         uart_rsp_valid;
+    WBU_t         uart_rsp_data;
+    logic         uart_rsp_ready;
+    logic         uart_rsp_fire;
+    logic  [24:0] uart_addr;
+    logic  [ 5:0] uart_offset;
+    logic         uart_data_access;
+    logic         uart_req_data;
+    logic         uart_req_ctrl;
+    logic         uart_req_stat;
+    logic  [ 7:0] uart_wbyte;
+    logic         uart_tx_on;
+    logic         uart_tx_start;
+    logic  [ 7:0] uart_tx_data;
+    logic         uart_txd_raw;
+    logic         uart_tx_busy;
+    logic         uart_rx_ready;
+    logic         uart_rx_clear;
+    logic  [ 7:0] uart_rx_data;
+    data_t        uart_read_data;
 
     async_transmitter #(
         .ClkFrequency(CLK_FREQ),
@@ -333,10 +337,8 @@ module LSU (
         uart_offset      = uart_addr[5:0];
         uart_data_access = !isu_is_word && uart_offset == UART_DATA_OFFS[5:0];
         uart_req_data    = uart_data_access;
-        uart_req_ctrl    = isu_is_store && !isu_is_word &&
-                           uart_offset == UART_CTRL_OFFS[5:0];
-        uart_req_stat    = !isu_is_store && !isu_is_word &&
-                           uart_offset == UART_STAT_OFFS[5:0];
+        uart_req_ctrl    = isu_is_store && !isu_is_word && uart_offset == UART_CTRL_OFFS[5:0];
+        uart_req_stat    = !isu_is_store && !isu_is_word && uart_offset == UART_STAT_OFFS[5:0];
         uart_wbyte       = ISU_LSU_data.data[7:0];
 
         uart_read_data = '0;
@@ -374,36 +376,43 @@ module LSU (
     // WBU is a single response stream.  The selected source receives ready;
     // all other sources retain their response until a later cycle.
     always_comb begin
-        LSU_WBU_valid = 1'b0;
-        LSU_WBU_data  = '0;
-        bse_isu_rsp_ready = 1'b0;
-        ext_isu_rsp_ready = 1'b0;
-        uart_rsp_ready    = 1'b0;
-
         if (bse_isu_rsp_valid) begin
-            LSU_WBU_valid = 1'b1;
-            LSU_WBU_data  = bse_isu_rsp_data;
+            LSU_WBU_valid     = 1'b1;
+            LSU_WBU_data      = bse_isu_rsp_data;
             bse_isu_rsp_ready = WBU_LSU_ready;
+            ext_isu_rsp_ready = 1'b0;
+            uart_rsp_ready    = 1'b0;
         end
         else if (ext_isu_rsp_valid) begin
-            LSU_WBU_valid = 1'b1;
-            LSU_WBU_data  = ext_isu_rsp_data;
+            LSU_WBU_valid     = 1'b1;
+            LSU_WBU_data      = ext_isu_rsp_data;
+            bse_isu_rsp_ready = WBU_LSU_ready;
             ext_isu_rsp_ready = WBU_LSU_ready;
+            uart_rsp_ready    = 1'b0;
         end
         else if (uart_rsp_valid) begin
-            LSU_WBU_valid = 1'b1;
-            LSU_WBU_data  = uart_rsp_data;
-            uart_rsp_ready = WBU_LSU_ready;
+            LSU_WBU_valid     = 1'b1;
+            LSU_WBU_data      = uart_rsp_data;
+            bse_isu_rsp_ready = WBU_LSU_ready;
+            ext_isu_rsp_ready = WBU_LSU_ready;
+            uart_rsp_ready    = WBU_LSU_ready;
+        end
+        else begin
+            LSU_WBU_valid     = 1'b0;
+            LSU_WBU_data      = uart_rsp_data;
+            bse_isu_rsp_ready = WBU_LSU_ready;
+            ext_isu_rsp_ready = WBU_LSU_ready;
+            uart_rsp_ready    = WBU_LSU_ready;
         end
 
-        uart_rsp_fire  = uart_rsp_valid && uart_rsp_ready;
+        uart_rsp_fire = uart_rsp_valid && uart_rsp_ready;
     end
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            uart_tx_on    <= 1'b0;
-            uart_tx_start <= 1'b0;
-            uart_tx_data  <= '0;
+            uart_tx_on     <= 1'b0;
+            uart_tx_start  <= 1'b0;
+            uart_tx_data   <= '0;
             uart_rsp_valid <= 1'b0;
             uart_rsp_data  <= '0;
         end
@@ -427,10 +436,10 @@ module LSU (
                     end
                 end
                 else begin
-                    uart_rsp_valid       <= 1'b1;
-                    uart_rsp_data        <= '0;
-                    uart_rsp_data.data  <= uart_read_data;
-                    uart_rsp_data.gr    <= ISU_LSU_data.gr;
+                    uart_rsp_valid     <= 1'b1;
+                    uart_rsp_data      <= '0;
+                    uart_rsp_data.data <= uart_read_data;
+                    uart_rsp_data.gr   <= ISU_LSU_data.gr;
 `ifdef SIMU
                     uart_rsp_data.Commit      <= ISU_LSU_data.Commit;
                     uart_rsp_data.Commit.data <= uart_read_data;

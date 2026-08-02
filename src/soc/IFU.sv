@@ -136,22 +136,24 @@ module IFU (
 
         ICU_inst_out = ICU_inst[{PCU_idx, PCU_off}];
 
-        ICU_inst_dec = pre_decode(ICU_inst_out);
+        ICU_inst_dec = inst_decode(ICU_inst_out, {PCU_top, PCU_tag, PCU_idx, PCU_off});
 
-        nxt_PC = pred_NPC(ICU_inst_out, {PCU_top, PCU_tag, PCU_idx, PCU_off});
+        nxt_PC = ICU_inst_dec.NPC;
 
         bju_flush = BJU_IFU_valid;
         bju_PC    = BJU_IFU_data.PCsrc + BJU_IFU_data.PCadd;
 
-        IFU_ISU_valid     = !rst && !bju_flush && ICU_state == RUNNING && hit;
-        IFU_ISU_data.PC   = {PCU_top, PCU_tag, PCU_idx, PCU_off};
-        IFU_ISU_data.inst = ICU_inst_out;
-        IFU_ISU_data.rs1  = ICU_inst_dec.src1_Rj ? ICU_inst_dec.rj : '0;
-        IFU_ISU_data.rs2  = ICU_inst_dec.src2_Rk_Im ? ICU_inst_dec.rk : '0;
-        IFU_ISU_data.rd   = ICU_inst_dec.dst_Rd ? ICU_inst_dec.ri : '0;
-
-        IFU_ISU_data.src2_Rk_Im = ICU_inst_dec.src2_Rk_Im;
-        out_shake               = IFU_ISU_valid && ISU_IFU_ready;
+        IFU_ISU_valid          = !rst && !bju_flush && ICU_state == RUNNING && hit;
+        IFU_ISU_data.PC        = {PCU_top, PCU_tag, PCU_idx, PCU_off};
+        IFU_ISU_data.rs1       = ICU_inst_dec.rs1;
+        IFU_ISU_data.rs2       = ICU_inst_dec.rs2;
+        IFU_ISU_data.rd        = ICU_inst_dec.rd;
+        IFU_ISU_data.src1_type = ICU_inst_dec.src1_type;
+        IFU_ISU_data.src2_type = ICU_inst_dec.src2_type;
+        IFU_ISU_data.Fu        = ICU_inst_dec.Fu;
+        IFU_ISU_data.OpSub     = ICU_inst_dec.OpSub;
+        IFU_ISU_data.imm       = ICU_inst_dec.imm;
+        out_shake              = IFU_ISU_valid && ISU_IFU_ready;
 
 `ifdef SIMU
         // Keep the original 32-bit instruction for difftest/Konata while the

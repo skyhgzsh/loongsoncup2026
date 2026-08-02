@@ -22,17 +22,19 @@ module EXT (
     output LSU_IFU_t RAM_IFU_data,
     input  logic     IFU_RAM_ready,
 
+`ifdef SIMU
+    output logic    trace_isu_valid,
+    output logic    trace_store_done,
+    output Commit_t trace_commit,
+`endif
+
     input  logic     ISU_RAM_valid,
     input  ISU_LSU_t ISU_RAM_data,
     output logic     RAM_ISU_ready,
     output logic     RAM_ISU_valid,
     output WBU_t     RAM_ISU_data,
     input  logic     ISU_RAM_ready
-`ifdef SIMU
-    , output logic    trace_isu_valid
-    , output logic    trace_store_done
-    , output Commit_t trace_commit
-`endif
+
 );
     RAM u_ram (.*);
 endmodule

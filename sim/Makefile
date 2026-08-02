@@ -15,7 +15,8 @@ BUILD_DIR := build
 
 SIMU ?= 1
 TRACE ?= 0
-FREQ ?= 230000000
+FREQ ?= 190000000
+RAM_FREQ ?= 65000000
 
 # Verilator binaries bake macro values into generated C++.  Keep each macro
 # configuration separate so, for example, a later default `make fib` cannot
@@ -24,6 +25,7 @@ CONFIG_TAG := f$(FREQ)_sim$(SIMU)_trace$(TRACE)
 OBJ_DIR := $(BUILD_DIR)/obj_$(CONFIG_TAG)
 URT_OBJ_DIR := $(BUILD_DIR)/urt_obj_$(CONFIG_TAG)
 SUP_OBJ_DIR := $(BUILD_DIR)/supervisor_obj_$(CONFIG_TAG)
+ISA_AUDIT_OBJ_DIR := $(BUILD_DIR)/isa_decode_audit_obj
 CCACHE_DIR ?= $(abspath $(BUILD_DIR)/ccache)
 
 WARN_FLAGS := -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSED -Wno-PINCONNECTEMPTY
@@ -50,6 +52,7 @@ RTL_SRCS := $(foreach f,$(shell sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$$/
 SIM_EXE := $(OBJ_DIR)/Vcpu_tb
 URT_EXE := $(URT_OBJ_DIR)/Vlsu_direct_tb
 SUP_EXE := $(SUP_OBJ_DIR)/Vsupervisor_tb
+ISA_AUDIT_EXE := $(ISA_AUDIT_OBJ_DIR)/Visa_decode_audit
 
 FIB_BIN := ../asm/supervisor/kernel/build/fib.bin
 FIB_MEM := $(BUILD_DIR)/fib.mem
@@ -114,7 +117,7 @@ KONATA_PERIOD ?= 200000
 KONATA_SAMPLE ?= 200
 KONATA_ARGS = +KONATA_PERIOD=$(KONATA_PERIOD) +KONATA_SAMPLE=$(KONATA_SAMPLE)
 
-.PHONY: all lint run fib stream matrix mixed crypto uart \
+.PHONY: all lint isa-decode-audit run fib stream matrix mixed crypto uart \
 	supervisor-build supervisor-run supervisor-stream supervisor-mixed \
 	supervisor-matrix supervisor-crypto supervisor-all \
 	konata-stream konata-mixed konata-matrix konata-crypto konata-all clean
@@ -124,6 +127,14 @@ all: run
 lint:
 	$(VERILATOR) --lint-only --sv $(WARN_FLAGS) $(DEFINES) \
 		-I$(RTL_DIR) -f $(RTL_DIR)/filelist.f --top-module CPU
+
+$(ISA_AUDIT_EXE): isa_decode_audit.sv $(RTL_DIR)/ISA.svh $(RTL_DIR)/CFG.svh
+	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)
+	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) --binary --sv $(WARN_FLAGS) \
+		-I$(RTL_DIR) $< --top-module isa_decode_audit --Mdir $(ISA_AUDIT_OBJ_DIR)
+
+isa-decode-audit: $(ISA_AUDIT_EXE)
+	$(ISA_AUDIT_EXE)
 
 $(SIM_EXE): $(TB_SRCS) $(RTL_SRCS)
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)

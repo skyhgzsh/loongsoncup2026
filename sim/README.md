@@ -101,6 +101,12 @@ UART bit take one simulation clock so the serial exchange completes quickly;
 it does not bypass the UART peripheral, supervisor initialization, shell, or
 the workload itself.
 
+## Decode and NPC audit
+
+`make isa-decode-audit` exhausts all 16-bit BEQ/BNE/JIRL offsets at PC boundary
+cases and checks the direct B/BL target cases. It verifies both IFU's predicted
+`NPC` and the target reconstructed by the ISU redirect operands.
+
 ## Commit difftest
 
 With `SIMU=1`, `CPU` exposes source-specific completion signals.
@@ -109,7 +115,8 @@ reports UART writes, and `commit_wbu` reports WBU completions. RAM/UART reads
 are reported by WBU after their response reaches writeback. The `commit_nul`
 port is currently retained only as an inactive compatibility placeholder;
 instructions whose destination is `r0` still execute and complete through
-their normal ALU/MUL/BJU-to-WBU path.
+their normal ALU/MUL-to-WBU path. `FuBju` remains a decode/control class, but
+its execution result is produced by ALU rather than a separate BJU module.
 
 The testbench writes a ten-field commit record when `+COMMIT_TRACE=PATH` is
 present.  The emulator writes the same record format with
@@ -138,12 +145,14 @@ Both CPU testbenches accept `+KONATA_TRACE=PATH`. `KonataTrace.sv` samples the
 `Commit_t` attached to every pipeline register on every RTL clock. The trace
 therefore includes IFU's predicted `NPC`, ISU/FU stages, each explicit SKD
 buffer entry, the two internal MUL stages, SRAM/UART activity, and WBU. The
-ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UJ`, `UL`, `UB`,
-`UE`, and `UU`. The module letters mean IFU=`F`, ISU=`S`, ALU=`A`, BJU=`J`, MUL=`M`,
+ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UL`, `UB`, `UE`,
+and `UU`. The module letters mean IFU=`F`, ISU=`S`, ALU=`A`, MUL=`M`,
 LSU=`L`, BSE=`B`, EXT=`E`, URT=`U`, and WBU=`W`. Skid stages use
-`S + source + destination`: `SFS`, `SSJ`, `SJW`, `SSA`, `SAW`, `SSM`, `SMW`,
-`SSL`, and `SLW`. MUL's cycle stages are `UM0/UM1/UM2`. Normal FU-to-WBU
-registers use `R + source + W`: `RJW`, `RAW`, `RMW`, and `RLW`; the
+`S + source + destination`: `SFS`, `SSA`, `SSM`, `SSL`, and `SWS`. The WBU-to-ISU
+skid is represented by `SWS`; there is no direct FU-to-WBU skid.
+buffer between an execution unit and WBU; those direct paths use the normal
+`RAW/RMW/RLW` register stages. MUL's cycle stages are `UM0/UM1/UM2`. Normal FU-to-WBU registers use
+`R + source + W`: `RAW`, `RMW`, and `RLW`; the
 WBU-to-ISU completion point uses `UW`. When `UW` and an `R*W` lane are visible
 in the same cycle, the aggregator keeps `UW`, so `UW` covers the register
 stage for that cycle. The extra skid entry is emitted as a separate `S**` stage;
@@ -172,7 +181,7 @@ label so it cannot be mistaken for the RTL pipeline log.
 Generate matched supervisor-workload traces for all four tests:
 
 ```
-make -C sim konata-all FREQ=230000000
+make -C sim konata-all FREQ=190000000
 make -C emu konata-all
 ```
 
