@@ -35,8 +35,8 @@ module ISU (
     input  logic     LSU_ISU_ready,
 
     // WBU
-    input logic WBU_ISU_valid,
-    input WBU_t WBU_ISU_data,
+    input  logic WBU_ISU_valid,
+    input  WBU_t WBU_ISU_data,
     output logic ISU_WBU_ready
 );
 
@@ -131,9 +131,9 @@ module ISU (
         // WBU is now one registered stage away from ISU.  Forward its
         // completion directly into the operand and scoreboard checks so the
         // extra cycle does not create a false RAW/WAW stall.
-        WBU_bypass_rs1 = WBU_valid && WBU_rd != 0 && WBU_rd == rs1;
-        WBU_bypass_rs2 = WBU_valid && WBU_rd != 0 && WBU_rd == rs2;
-        WBU_bypass_rd  = WBU_valid && WBU_rd != 0 && WBU_rd == rd;
+        WBU_bypass_rs1 = WBU_valid && WBU_rd == rs1;
+        WBU_bypass_rs2 = WBU_valid && WBU_rd == rs2;
+        WBU_bypass_rd  = WBU_valid && WBU_rd == rd;
 
         Rsrc1 = rs1 == 0 ? 0 : WBU_bypass_rs1 ? WBU_data : reg_GPR[rs1];
         Rsrc2 = rs2 == 0 ? 0 : WBU_bypass_rs2 ? WBU_data : reg_GPR[rs2];
@@ -168,9 +168,9 @@ module ISU (
         end
 `endif
 
-        GR_rs1_valid = rs1 == 0 ? 1 : WBU_bypass_rs1 ? 1 : (ISU_GPR_state[rs1] == WBU_GPR_state[rs1]);
-        GR_rs2_valid = rs2 == 0 ? 1 : WBU_bypass_rs2 ? 1 : (ISU_GPR_state[rs2] == WBU_GPR_state[rs2]);
-        GR_rd_ready  = rd == 0 ? 1 : WBU_bypass_rd ? 1 : (ISU_GPR_state[rd] == WBU_GPR_state[rd]);
+        GR_rs1_valid = rs1 == 0 || WBU_bypass_rs1 ? 1 : (ISU_GPR_state[rs1] == WBU_GPR_state[rs1]);
+        GR_rs2_valid = rs2 == 0 || WBU_bypass_rs2 ? 1 : (ISU_GPR_state[rs2] == WBU_GPR_state[rs2]);
+        GR_rd_ready  = rd == 0 || WBU_bypass_rd ? 1 : (ISU_GPR_state[rd] == WBU_GPR_state[rd]);
         GR_ok        = GR_rs1_valid && GR_rs2_valid && GR_rd_ready;
 
         Fu_ready = ((Fu == FuAlu || Fu == FuBju) && ALU_ISU_ready) || (Fu == FuLsu && LSU_ISU_ready) ||
@@ -191,7 +191,7 @@ module ISU (
         ISU_MUL_valid = src_ready && GR_ok && Fu == FuMul;
         ISU_LSU_valid = src_ready && GR_ok && Fu == FuLsu;
         ISU_IFU_ready = !rst && reg_state == WORKING && Fu_ready && GR_ok;
-        ISU_WBU_ready  = !rst && reg_state == WORKING;
+        ISU_WBU_ready = !rst && reg_state == WORKING;
 
         ISU_ALU_data.opalu = Fu == FuBju ? AluAdd : OpAlu_t'(OpSub);
         ISU_ALU_data.src1  = exec_src1;

@@ -1,5 +1,4 @@
 SKD.sv
-RAM.sv
 BSE.sv
 EXT.sv
 IFU.sv
