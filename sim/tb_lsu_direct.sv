@@ -98,7 +98,7 @@ module lsu_direct_tb;
 
     task automatic expect_uart_byte(input logic [7:0] expected);
         begin
-            // SIMULATION mode in async.v emits one start/data/stop bit per
+            // SIMULATION mode in URT emits one start/data/stop bit per
             // clock.  Sample at negedges so each value is stable after the
             // transmitter's posedge state transition.
             @(negedge clk);

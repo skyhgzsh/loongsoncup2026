@@ -131,12 +131,33 @@ module supervisor_tb;
         end
     end
 
-    // async.v sends one serial bit per clock under SIMU.  Sampling at the
+    // URT sends one serial bit per clock under SIMU.  Sampling at the
     // falling edge observes each bit after the transmitter state update.
     logic       tx_frame;
     logic [7:0] tx_byte;
     int unsigned tx_bit;
     int unsigned tx_byte_count;
+    string expected_welcome = "MONITOR for Loongarch32 - initialized.";
+
+    function automatic bit expected_tx_byte(
+        input int unsigned index,
+        output logic [7:0] expected
+    );
+        if (index < expected_welcome.len()) begin
+            expected = expected_welcome[index];
+            return 1'b1;
+        end
+        if (index == expected_welcome.len()) begin
+            expected = 8'h06;
+            return 1'b1;
+        end
+        if (index == expected_welcome.len() + 1) begin
+            expected = 8'h07;
+            return 1'b1;
+        end
+        expected = '0;
+        return 1'b0;
+    endfunction
 
     always @(negedge clk) begin
         if (rst) begin
@@ -164,6 +185,18 @@ module supervisor_tb;
             if (Tx !== 1'b1) begin
                 $fatal(1, "UART TX frame has no stop bit");
             end
+            begin : check_expected_tx
+                logic [7:0] expected;
+                if (expected_tx_byte(tx_byte_count, expected)) begin
+                    if (tx_byte !== expected) begin
+                        $fatal(1, "UART TX byte[%0d]=%02x expected %02x",
+                               tx_byte_count, tx_byte, expected);
+                    end
+                end
+                else begin
+                    $fatal(1, "UART TX extra byte[%0d]=%02x", tx_byte_count, tx_byte);
+                end
+            end
             tx_byte_count <= tx_byte_count + 1;
             if (tx_byte == 8'h06) begin
                 timer_started     <= 1'b1;
@@ -183,7 +216,7 @@ module supervisor_tb;
         begin
             // Preserve the one-byte UART receiver contract: do not send the
             // next command byte until the shell has consumed the previous one.
-            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b0) @(posedge clk);
+            while (dut.u_LSU.u_URT.rx_ready_q !== 1'b0) @(posedge clk);
             @(negedge clk);
             Rx = 1'b0;
             @(posedge clk);
@@ -195,8 +228,8 @@ module supervisor_tb;
             @(negedge clk);
             Rx = 1'b1;
             @(posedge clk);
-            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b1) @(posedge clk);
-            while (dut.u_LSU.u_async_receiver.RxD_data_ready !== 1'b0) @(posedge clk);
+            while (dut.u_LSU.u_URT.rx_ready_q !== 1'b1) @(posedge clk);
+            while (dut.u_LSU.u_URT.rx_ready_q !== 1'b0) @(posedge clk);
         end
     endtask
 
@@ -371,6 +404,11 @@ module supervisor_tb;
             $fatal(1, "supervisor did not emit TIMETOKEN within %0d cycles", max_cycles);
         end
         disable uart_driver;
+
+        if (tx_byte_count != expected_welcome.len() + 2) begin
+            $fatal(1, "UART TX byte count=%0d expected=%0d",
+                   tx_byte_count, expected_welcome.len() + 2);
+        end
 
         if ($test$plusargs("CHECK_STREAM")) check_stream();
         if ($test$plusargs("CHECK_MATRIX")) check_matrix();
