@@ -1,0 +1,24 @@
+{
+    "flags": "-f .slang/slang_flags.f",
+    "index": {
+        "dirs": [
+            "src/soc",
+            "sim",
+            "run_vivado/simulation"
+        ],
+        "excludeDirs": [
+            ".Xil",
+            "bak",
+            "build",
+            "fpga",
+            "ip_user_files",
+            "project",
+            "thinpad_top.cache",
+            "thinpad_top.hw",
+            "thinpad_top.ip_user_files",
+            "thinpad_top.runs",
+            "thinpad_top.sim"
+        ]
+    },
+    "indexingThreads": 0
+}
