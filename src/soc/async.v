@@ -11,20 +11,20 @@
 
 ////////////////////////////////////////////////////////
 
-module async_transmitter (
+module async_transmitter #(
+    parameter integer ClkFrequency = 25000000,  // 25MHz
+    parameter integer Baud         = 115200
+) (
     input  wire       clk,
     input  wire       rst,
     input  wire       TxD_start,
     input  wire [7:0] TxD_data,
-    output wire       TxD,
+    output reg        TxD,
     output wire       TxD_busy
 );
 
     // Assert TxD_start for (at least) one clock cycle to start transmission of TxD_data
     // TxD_data is latched so that it doesn't have to stay valid while it is being sent
-
-    parameter ClkFrequency = 25000000;  // 25MHz
-    parameter Baud = 115200;
 
     // generate
     // 	if(ClkFrequency<Baud*8 && (ClkFrequency % Baud!=0)) ASSERTION_ERROR PARAMETER_OUT_OF_RANGE("Frequency incompatible with requested Baud rate");
@@ -35,7 +35,10 @@ module async_transmitter (
     wire BitTick = 1'b1;  // output one bit per clock cycle
 `else
     wire BitTick;
-    BaudTickGen #(ClkFrequency, Baud) tickgen (
+    BaudTickGen #(
+        .ClkFrequency(ClkFrequency),
+        .Baud        (Baud)
+    ) tickgen (
         .clk   (clk),
         .enable(TxD_busy),
         .tick  (BitTick)
@@ -72,14 +75,18 @@ module async_transmitter (
                 default: if (BitTick) TxD_state <= 4'b0000;
             endcase
         end
-    end
 
-    assign TxD = (TxD_state < 4) | (TxD_state[3] & TxD_shift[0]);  // put together the start, data and stop bits
+        TxD <= (TxD_state < 4) | (TxD_state[3] & TxD_shift[0]);  // put together the start, data and stop bits
+    end
 endmodule
 
 
 ////////////////////////////////////////////////////////
-module async_receiver (
+module async_receiver #(
+    parameter integer ClkFrequency = 25000000,  // 25MHz
+    parameter integer Baud         = 115200,
+    parameter integer Oversampling = 8          // needs to be a power of 2
+) (
     input wire clk,
     input wire rst,
     input wire RxD,
@@ -88,10 +95,6 @@ module async_receiver (
     output reg [7:0] RxD_data  // data received, valid only (for one clock cycle) when RxD_data_ready is asserted
 );
 
-    parameter ClkFrequency = 25000000;  // 25MHz
-    parameter Baud = 115200;
-
-    parameter Oversampling = 8;  // needs to be a power of 2
     // we oversample the RxD line at a fixed rate to capture each RxD data bit at the "right" time
     // 8 times oversampling by default, use 16 for higher quality reception
 
@@ -117,7 +120,11 @@ module async_receiver (
 
 `else
     wire OversamplingTick;
-    BaudTickGen #(ClkFrequency, Baud, Oversampling) tickgen (
+    BaudTickGen #(
+        .ClkFrequency(ClkFrequency),
+        .Baud        (Baud),
+        .Oversampling(Oversampling)
+    ) tickgen (
         .clk   (clk),
         .enable(1'b1),
         .tick  (OversamplingTick)
@@ -229,14 +236,15 @@ endmodule
 
 
 ////////////////////////////////////////////////////////
-module BaudTickGen (
+module BaudTickGen #(
+    parameter integer ClkFrequency = 25000000,
+    parameter integer Baud         = 115200,
+    parameter integer Oversampling = 1
+) (
     input  wire clk,
-    enable,
-    output wire tick  // generate a tick at the specified baud rate * oversampling
+    input  wire enable,
+    output wire tick     // generate a tick at the specified baud rate * oversampling
 );
-    parameter ClkFrequency = 25000000;
-    parameter Baud = 115200;
-    parameter Oversampling = 1;
 
     function integer log2(input integer v);
         begin
