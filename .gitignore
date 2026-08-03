@@ -32,3 +32,4 @@ clockInfo.txt
 /.lint/
 .envrc
 /build/
+**/.lint/
