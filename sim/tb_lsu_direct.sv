@@ -127,7 +127,8 @@ module lsu_direct_tb;
         begin
             isu_data      = '0;
             isu_data.oplsu = op;
-            isu_data.addr = addr;
+            isu_data.addr_dom = addr[ADDR_DOM_H:ADDR_DOM_L];
+            isu_data.addr_sub = addr[ADDR_SUB_H:0];
             isu_data.data = data;
             isu_data.gr   = gr;
             result        = '0;
@@ -205,8 +206,10 @@ module lsu_direct_tb;
         issue_data(LsuStB, UART0, 32'h0000_000e, '0, result);
         issue_data(LsuStB, UART0 + 25'd3, 32'h0000_0003, '0, result);
         issue_data(LsuStB, UART0 + 25'd4, '0, '0, result);
-        issue_data(LsuStB, UART0, 32'h0000_00a5, '0, result);
-        expect_uart_byte(8'ha5);
+        fork
+            issue_data(LsuStB, UART0, 32'h0000_00a5, '0, result);
+            expect_uart_byte(8'ha5);
+        join
 
         repeat (15) @(negedge clk);
         issue_data(LsuLdB, UART0 + 25'd5, '0, 5'd8, result);

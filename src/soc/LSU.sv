@@ -288,30 +288,29 @@ module LSU (
     // UART response slot
     //=========================================================================
 
-    logic         uart_req_valid;
-    logic         uart_req_ready;
-    logic         uart_req_fire;
-    logic         uart_rsp_valid;
-    WBU_t         uart_rsp_data;
-    logic         uart_rsp_ready;
-    logic         uart_rsp_fire;
-    logic  [24:0] uart_addr;
-    logic  [ 5:0] uart_offset;
-    logic         uart_req_data;
-    logic         uart_reg_access;
-    logic  [ 7:0] uart_wbyte;
-    logic  [ 7:0] uart_lcr;
-    logic         uart_dlab;
-    logic         uart_tx_ready;
-    logic         uart_tx_write;
-    logic         uart_tx_start;
-    logic  [ 7:0] uart_tx_data;
-    logic         uart_txd_raw;
-    logic         uart_tx_busy;
-    logic         uart_rx_ready;
-    logic         uart_rx_clear;
-    logic  [ 7:0] uart_rx_data;
-    data_t        uart_read_data;
+    logic        uart_req_valid;
+    logic        uart_req_ready;
+    logic        uart_req_fire;
+    logic        uart_rsp_valid;
+    WBU_t        uart_rsp_data;
+    logic        uart_rsp_ready;
+    logic        uart_rsp_fire;
+    logic  [2:0] uart_offset;
+    logic        uart_req_data;
+    logic        uart_reg_access;
+    logic  [7:0] uart_wbyte;
+    logic  [7:0] uart_lcr;
+    logic        uart_dlab;
+    logic        uart_tx_ready;
+    logic        uart_tx_write;
+    logic        uart_tx_start;
+    logic        uart_txd_raw;
+    logic        uart_txd_q;
+    logic        uart_tx_busy;
+    logic        uart_rx_ready;
+    logic        uart_rx_clear;
+    logic  [7:0] uart_rx_data;
+    data_t       uart_read_data;
 
     async_transmitter #(
         .ClkFrequency(CLK_FREQ),
@@ -320,7 +319,7 @@ module LSU (
         .clk      (clk),
         .rst      (rst),
         .TxD_start(uart_tx_start),
-        .TxD_data (uart_tx_data),
+        .TxD_data (uart_wbyte),
         .TxD      (uart_txd_raw),
         .TxD_busy (uart_tx_busy)
     );
@@ -338,27 +337,26 @@ module LSU (
     );
 
     always_comb begin
-        uart_addr        = isu_addr - UART_BASE_ADDR[ADDR_H:0];
-        uart_offset      = uart_addr[5:0];
-        uart_reg_access  = !isu_is_word && uart_offset <= 6'd5;
-        uart_req_data    = uart_reg_access && uart_offset == UART_DATA_OFFS[5:0];
-        uart_wbyte       = ISU_LSU_data.data[7:0];
-        uart_dlab        = uart_lcr[7];
-        uart_tx_ready    = !(uart_tx_busy || uart_tx_start);
-        uart_tx_write    = isu_is_store && uart_req_data && !uart_dlab;
+        uart_offset     = isu_addr[2:0];
+        uart_reg_access = !isu_is_word && uart_offset <= 3'd5;
+        uart_req_data   = uart_reg_access && uart_offset == UART_DATA_OFFS[2:0];
+        uart_wbyte      = ISU_LSU_data.data[7:0];
+        uart_dlab       = uart_lcr[7];
+        uart_tx_ready   = !uart_tx_busy;
+        uart_tx_write   = isu_is_store && uart_req_data && !uart_dlab;
 
         uart_read_data = '0;
         if (!isu_is_store && uart_reg_access) begin
-            unique case (uart_offset)
-                UART_DATA_OFFS[5:0]: begin
+            unique0 case (uart_offset)
+                UART_DATA_OFFS[2:0]: begin
                     if (!uart_dlab) begin
                         uart_read_data = {{24{uart_rx_data[7]}}, uart_rx_data};
                     end
                 end
-                UART_CTRL_OFFS[5:0]: begin
+                UART_CTRL_OFFS[2:0]: begin
                     uart_read_data = {24'b0, uart_lcr};
                 end
-                UART_STAT_OFFS[5:0]: begin
+                UART_STAT_OFFS[2:0]: begin
                     uart_read_data[0] = uart_rx_ready;
                     uart_read_data[5] = uart_tx_ready;
                     uart_read_data[6] = uart_tx_ready;
@@ -371,9 +369,10 @@ module LSU (
 
         uart_req_valid = !rst && ISU_LSU_valid && isu_is_uart;
         uart_req_ready = !rst && (!uart_rsp_valid || uart_rsp_ready) &&
-            !(uart_req_valid && uart_tx_write && !uart_tx_ready);
-        uart_req_fire  = uart_req_valid && uart_req_ready;
-        uart_rx_clear  = rst || (uart_req_fire && !isu_is_store && uart_req_data && !uart_dlab);
+            (!uart_tx_write || uart_tx_ready);
+        uart_req_fire = uart_req_valid && uart_req_ready;
+        uart_tx_start = uart_req_fire && uart_tx_write;
+        uart_rx_clear = rst || (uart_req_fire && !isu_is_store && uart_req_data && !uart_dlab);
 
         if (isu_is_uart) begin
             LSU_ISU_ready = uart_req_ready;
@@ -390,7 +389,7 @@ module LSU (
             LSU_ISU_ready = 1'b0;
         end
 
-        txd = !rst ? uart_txd_raw : 1'b1;
+        txd = uart_txd_q;
     end
 
     // WBU is a single response stream.  The selected source receives ready;
@@ -430,14 +429,13 @@ module LSU (
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            uart_tx_start  <= 1'b0;
-            uart_tx_data   <= '0;
+            uart_txd_q     <= 1'b1;
             uart_lcr       <= 8'h03;
             uart_rsp_valid <= 1'b0;
             uart_rsp_data  <= '0;
         end
         else begin
-            uart_tx_start <= 1'b0;
+            uart_txd_q <= uart_txd_raw;
 
             if (uart_rsp_fire) begin
                 uart_rsp_valid <= 1'b0;
@@ -445,13 +443,11 @@ module LSU (
             if (uart_req_fire) begin
                 if (isu_is_store) begin
                     unique case (uart_offset)
-                        UART_DATA_OFFS[5:0]: begin
-                            if (uart_reg_access && !uart_dlab) begin
-                                uart_tx_data  <= uart_wbyte;
-                                uart_tx_start <= 1'b1;
-                            end
+                        UART_DATA_OFFS[2:0]: begin
+                            // DATA writes are consumed directly by async_transmitter
+                            // through uart_tx_start/uart_wbyte.
                         end
-                        UART_CTRL_OFFS[5:0]: begin
+                        UART_CTRL_OFFS[2:0]: begin
                             if (uart_reg_access) begin
                                 uart_lcr <= uart_wbyte;
                             end
