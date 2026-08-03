@@ -184,17 +184,17 @@ module EXT (
 `endif
                         end
                         else begin
-                            req_addr <= ISU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
+                            req_addr <= ISU_RAM_data.addr_sub[ADDR_SUB_H:ADDR_SUB_L];
                             req_write <= ISU_RAM_data.oplsu[2];
                             req_isu <= 1'b1;
                             req_gr <= ISU_RAM_data.gr;
-                            req_wdata <= ISU_RAM_data.data << {ISU_RAM_data.addr[ADDR_L-1:0], 3'b0};
+                            req_wdata <= ISU_RAM_data.data << {ISU_RAM_data.addr_sub[ADDR_L-1:0], 3'b0};
                             req_be_n <= ISU_RAM_data.oplsu[1] ? 4'b0000 :
-                                ~(4'b0001 << ISU_RAM_data.addr[ADDR_L-1:0]);
-                            RAM_addr  <= ISU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-                            RAM_wdata <= ISU_RAM_data.data << {ISU_RAM_data.addr[ADDR_L-1:0], 3'b0};
+                                ~(4'b0001 << ISU_RAM_data.addr_sub[ADDR_L-1:0]);
+                            RAM_addr  <= ISU_RAM_data.addr_sub[ADDR_SUB_H:ADDR_SUB_L];
+                            RAM_wdata <= ISU_RAM_data.data << {ISU_RAM_data.addr_sub[ADDR_L-1:0], 3'b0};
                             RAM_be_n  <= ISU_RAM_data.oplsu[1] ? 4'b0000 :
-                                ~(4'b0001 << ISU_RAM_data.addr[ADDR_L-1:0]);
+                                ~(4'b0001 << ISU_RAM_data.addr_sub[ADDR_L-1:0]);
                             RAM_wen   <= ISU_RAM_data.oplsu[2];
                             RAM_valid <= 1'b1;
                             RAM_ce_n  <= 1'b0;

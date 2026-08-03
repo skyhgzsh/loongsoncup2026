@@ -98,6 +98,7 @@ package CFG;
     localparam int ADDR_SUB_L = ADDR_L;
     localparam int ADDR_SUB_H = ADDR_SUB_L + ADDR_SUB_W - 1;
     typedef logic [ADDR_SUB_H:ADDR_SUB_L] addr_sub_t;
+    typedef logic [ADDR_SUB_H:0] waddr_sub_t;
 
     localparam int ADDR_DOM_H = ADDR_H;
     localparam int ADDR_DOM_L = ADDR_SUB_H + 1;

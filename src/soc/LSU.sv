@@ -70,6 +70,7 @@ module LSU (
     //=========================================================================
 
     addr_dom_t isu_dom;
+    waddr_t    isu_addr;
     logic      ifu_is_ext;
     logic      isu_is_ext;
     logic      isu_is_uart;
@@ -78,7 +79,8 @@ module LSU (
     logic      isu_is_word;
 
     always_comb begin
-        isu_dom      = ISU_LSU_data.addr[ADDR_DOM_H:ADDR_DOM_L];
+        isu_dom      = ISU_LSU_data.addr_dom;
+        isu_addr     = {ISU_LSU_data.addr_dom, ISU_LSU_data.addr_sub};
         ifu_is_ext   = IFU_LSU_data.addr[ADDR_SUB_H+1];
         isu_is_ext   = isu_dom == EXT_DOM;
         isu_is_uart  = isu_dom == URT_DOM;
@@ -366,7 +368,7 @@ module LSU (
     end
 
     always_comb begin
-        uart_addr       = ISU_LSU_data.addr[ADDR_H:0] - UART_BASE_ADDR[ADDR_H:0];
+        uart_addr       = isu_addr - UART_BASE_ADDR[ADDR_H:0];
         uart_offset     = uart_addr[5:0];
         uart_reg_access = !isu_is_word && uart_offset <= 6'd5;
         uart_req_data   = uart_reg_access && uart_offset == UART_DATA_OFFS[5:0];
