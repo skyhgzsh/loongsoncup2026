@@ -204,10 +204,10 @@ module supervisor_tb;
         integer fd;
         integer character;
         begin
-            // Init enables Tx through the +3 control write immediately before
-            // entering WELCOME/SHELL.  Waiting here avoids relying on an
-            // implementation-specific FIFO reset behavior.
-            while (!dut.u_LSU.uart_tx_on) @(posedge clk);
+            // Wait until the supervisor has reached WELCOME and emitted at
+            // least one byte.  This keeps the UART script aligned with the
+            // shell without depending on internal UART control registers.
+            while (tx_byte_count == 0) @(posedge clk);
             repeat (64) @(posedge clk);
 
             fd = $fopen(path, "rb");

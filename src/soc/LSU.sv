@@ -295,12 +295,13 @@ module LSU (
     logic         uart_rsp_fire;
     logic  [24:0] uart_addr;
     logic  [ 5:0] uart_offset;
-    logic         uart_data_access;
     logic         uart_req_data;
-    logic         uart_req_ctrl;
-    logic         uart_req_stat;
+    logic         uart_reg_access;
     logic  [ 7:0] uart_wbyte;
-    logic         uart_tx_on;
+    logic  [ 7:0] uart_lcr;
+    logic         uart_dlab;
+    logic         uart_tx_ready;
+    logic         uart_tx_write;
     logic         uart_tx_start;
     logic  [ 7:0] uart_tx_data;
     logic         uart_txd_raw;
@@ -315,6 +316,7 @@ module LSU (
         .Baud        (UART_BAUD)
     ) u_async_transmitter (
         .clk      (clk),
+        .rst      (rst),
         .TxD_start(uart_tx_start),
         .TxD_data (uart_tx_data),
         .TxD      (uart_txd_raw),
@@ -326,6 +328,7 @@ module LSU (
         .Baud        (UART_BAUD)
     ) u_async_receiver (
         .clk           (clk),
+        .rst           (rst),
         .RxD           (rxd),
         .RxD_data_ready(uart_rx_ready),
         .RxD_clear     (uart_rx_clear),
@@ -335,25 +338,40 @@ module LSU (
     always_comb begin
         uart_addr        = ISU_LSU_data.addr[ADDR_H:0] - UART_BASE_ADDR[ADDR_H:0];
         uart_offset      = uart_addr[5:0];
-        uart_data_access = !isu_is_word && uart_offset == UART_DATA_OFFS[5:0];
-        uart_req_data    = uart_data_access;
-        uart_req_ctrl    = isu_is_store && !isu_is_word && uart_offset == UART_CTRL_OFFS[5:0];
-        uart_req_stat    = !isu_is_store && !isu_is_word && uart_offset == UART_STAT_OFFS[5:0];
+        uart_reg_access  = !isu_is_word && uart_offset <= 6'd5;
+        uart_req_data    = uart_reg_access && uart_offset == UART_DATA_OFFS[5:0];
         uart_wbyte       = ISU_LSU_data.data[7:0];
+        uart_dlab        = uart_lcr[7];
+        uart_tx_ready    = !(uart_tx_busy || uart_tx_start);
+        uart_tx_write    = isu_is_store && uart_req_data && !uart_dlab;
 
         uart_read_data = '0;
-        if (!isu_is_store && uart_req_data) begin
-            uart_read_data = {{24{uart_rx_data[7]}}, uart_rx_data};
-        end
-        else if (uart_req_stat) begin
-            uart_read_data[0] = uart_rx_ready;
-            uart_read_data[5] = uart_tx_on && !(uart_tx_busy || uart_tx_start);
+        if (!isu_is_store && uart_reg_access) begin
+            unique case (uart_offset)
+                UART_DATA_OFFS[5:0]: begin
+                    if (!uart_dlab) begin
+                        uart_read_data = {{24{uart_rx_data[7]}}, uart_rx_data};
+                    end
+                end
+                UART_CTRL_OFFS[5:0]: begin
+                    uart_read_data = {24'b0, uart_lcr};
+                end
+                UART_STAT_OFFS[5:0]: begin
+                    uart_read_data[0] = uart_rx_ready;
+                    uart_read_data[5] = uart_tx_ready;
+                    uart_read_data[6] = uart_tx_ready;
+                end
+                default: begin
+                    uart_read_data = '0;
+                end
+            endcase
         end
 
         uart_req_valid = !rst && ISU_LSU_valid && isu_is_uart;
-        uart_req_ready = !rst && (!uart_rsp_valid || uart_rsp_ready);
+        uart_req_ready = !rst && (!uart_rsp_valid || uart_rsp_ready) &&
+            !(uart_req_valid && uart_tx_write && !uart_tx_ready);
         uart_req_fire  = uart_req_valid && uart_req_ready;
-        uart_rx_clear  = rst || (uart_req_fire && !isu_is_store && uart_req_data);
+        uart_rx_clear  = rst || (uart_req_fire && !isu_is_store && uart_req_data && !uart_dlab);
 
         if (isu_is_uart) begin
             LSU_ISU_ready = uart_req_ready;
@@ -370,7 +388,7 @@ module LSU (
             LSU_ISU_ready = 1'b0;
         end
 
-        txd = (!rst && uart_tx_on) ? uart_txd_raw : 1'b1;
+        txd = !rst ? uart_txd_raw : 1'b1;
     end
 
     // WBU is a single response stream.  The selected source receives ready;
@@ -410,9 +428,9 @@ module LSU (
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            uart_tx_on     <= 1'b0;
             uart_tx_start  <= 1'b0;
             uart_tx_data   <= '0;
+            uart_lcr       <= 8'h03;
             uart_rsp_valid <= 1'b0;
             uart_rsp_data  <= '0;
         end
@@ -424,16 +442,24 @@ module LSU (
             end
             if (uart_req_fire) begin
                 if (isu_is_store) begin
-                    if (uart_req_ctrl) begin
-                        uart_tx_on <= uart_wbyte[0];
-                    end
-                    // DATA writes are accepted only when TX is enabled.  The
-                    // transmitter itself ignores a start while busy; software
-                    // is expected to poll UART_STATUS.TX_READY first.
-                    if (uart_req_data && uart_tx_on) begin
-                        uart_tx_data  <= uart_wbyte;
-                        uart_tx_start <= 1'b1;
-                    end
+                    unique case (uart_offset)
+                        UART_DATA_OFFS[5:0]: begin
+                            if (uart_reg_access && !uart_dlab) begin
+                                uart_tx_data  <= uart_wbyte;
+                                uart_tx_start <= 1'b1;
+                            end
+                        end
+                        UART_CTRL_OFFS[5:0]: begin
+                            if (uart_reg_access) begin
+                                uart_lcr <= uart_wbyte;
+                            end
+                        end
+                        default: begin
+                            // +1, +2 and +4 are accepted for the supervisor's
+                            // 16550-style setup sequence, but fixed-baud RTL
+                            // does not need to store those registers.
+                        end
+                    endcase
                 end
                 else begin
                     uart_rsp_valid     <= 1'b1;

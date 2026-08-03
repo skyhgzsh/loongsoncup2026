@@ -187,14 +187,14 @@ module lsu_direct_tb;
         end
 
         issue_data(LsuLdB, UART0 + 25'd5, '0, 5'd6, result);
-        if (result !== '0) begin
+        if (result[5] !== 1'b1 || result[0] !== 1'b0) begin
             $fatal(1, "UART initial status=%08x", result);
         end
 
         issue_data(LsuStB, UART0 + 25'd3, 32'h0000_0001, '0, result);
         issue_data(LsuLdB, UART0 + 25'd5, '0, 5'd7, result);
         if (result[5] !== 1'b1) begin
-            $fatal(1, "UART control write did not enable TX: %08x", result);
+            $fatal(1, "UART LCR write changed TX_READY: %08x", result);
         end
 
         // Exercise the supervisor's setup writes.  +1/+2/+4 are accepted and

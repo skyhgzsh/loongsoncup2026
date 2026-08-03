@@ -13,6 +13,7 @@
 
 module async_transmitter (
     input  wire       clk,
+    input  wire       rst,
     input  wire       TxD_start,
     input  wire [7:0] TxD_data,
     output wire       TxD,
@@ -41,30 +42,36 @@ module async_transmitter (
     );
 `endif
 
-    reg  [3:0] TxD_state = 0;
+    reg  [3:0] TxD_state;
     wire       TxD_ready = (TxD_state == 0);
     assign TxD_busy = ~TxD_ready;
 
-    reg [7:0] TxD_shift = 0;
+    reg [7:0] TxD_shift;
     always @(posedge clk) begin
-        if (TxD_ready & TxD_start) TxD_shift <= TxD_data;
-        else if (TxD_state[3] & BitTick) TxD_shift <= (TxD_shift >> 1);
+        if (rst) begin
+            TxD_state <= 4'b0000;
+            TxD_shift <= 8'b0;
+        end
+        else begin
+            if (TxD_ready & TxD_start) TxD_shift <= TxD_data;
+            else if (TxD_state[3] & BitTick) TxD_shift <= (TxD_shift >> 1);
 
-        case (TxD_state)
-            4'b0000: if (TxD_start) TxD_state <= 4'b0100;
-            4'b0100: if (BitTick) TxD_state <= 4'b1000;  // start bit
-            4'b1000: if (BitTick) TxD_state <= 4'b1001;  // bit 0
-            4'b1001: if (BitTick) TxD_state <= 4'b1010;  // bit 1
-            4'b1010: if (BitTick) TxD_state <= 4'b1011;  // bit 2
-            4'b1011: if (BitTick) TxD_state <= 4'b1100;  // bit 3
-            4'b1100: if (BitTick) TxD_state <= 4'b1101;  // bit 4
-            4'b1101: if (BitTick) TxD_state <= 4'b1110;  // bit 5
-            4'b1110: if (BitTick) TxD_state <= 4'b1111;  // bit 6
-            4'b1111: if (BitTick) TxD_state <= 4'b0010;  // bit 7
-            4'b0010: if (BitTick) TxD_state <= 4'b0000;  // stop1
-            //4'b0011: if(BitTick) TxD_state <= 4'b0000;  // stop2
-            default: if (BitTick) TxD_state <= 4'b0000;
-        endcase
+            case (TxD_state)
+                4'b0000: if (TxD_start) TxD_state <= 4'b0100;
+                4'b0100: if (BitTick) TxD_state <= 4'b1000;  // start bit
+                4'b1000: if (BitTick) TxD_state <= 4'b1001;  // bit 0
+                4'b1001: if (BitTick) TxD_state <= 4'b1010;  // bit 1
+                4'b1010: if (BitTick) TxD_state <= 4'b1011;  // bit 2
+                4'b1011: if (BitTick) TxD_state <= 4'b1100;  // bit 3
+                4'b1100: if (BitTick) TxD_state <= 4'b1101;  // bit 4
+                4'b1101: if (BitTick) TxD_state <= 4'b1110;  // bit 5
+                4'b1110: if (BitTick) TxD_state <= 4'b1111;  // bit 6
+                4'b1111: if (BitTick) TxD_state <= 4'b0010;  // bit 7
+                4'b0010: if (BitTick) TxD_state <= 4'b0000;  // stop1
+                //4'b0011: if(BitTick) TxD_state <= 4'b0000;  // stop2
+                default: if (BitTick) TxD_state <= 4'b0000;
+            endcase
+        end
     end
 
     assign TxD = (TxD_state < 4) | (TxD_state[3] & TxD_shift[0]);  // put together the start, data and stop bits
@@ -74,6 +81,7 @@ endmodule
 ////////////////////////////////////////////////////////
 module async_receiver (
     input wire clk,
+    input wire rst,
     input wire RxD,
     output reg RxD_data_ready,
     input wire RxD_clear,
@@ -101,7 +109,7 @@ module async_receiver (
     reg  RxD_endofpacket;  // asserted for one clock cycle when a packet has been detected (i.e. RxD_idle is going high)
 
 
-    reg [3:0] RxD_state = 0;
+    reg [3:0] RxD_state;
 
 `ifdef SIMULATION
     wire RxD_bit = RxD;
@@ -116,15 +124,22 @@ module async_receiver (
     );
 
     // synchronize RxD to our clk domain
-    reg [1:0] RxD_sync = 2'b11;
-    always @(posedge clk) if (OversamplingTick) RxD_sync <= {RxD_sync[0], RxD};
+    reg [1:0] RxD_sync;
+    always @(posedge clk) begin
+        if (rst) RxD_sync <= 2'b11;
+        else if (OversamplingTick) RxD_sync <= {RxD_sync[0], RxD};
+    end
 
     // and filter it
-    reg [1:0] Filter_cnt = 2'b11;
-    reg       RxD_bit = 1'b1;
+    reg [1:0] Filter_cnt;
+    reg       RxD_bit;
 
     always @(posedge clk)
-        if (OversamplingTick) begin
+        if (rst) begin
+            Filter_cnt <= 2'b11;
+            RxD_bit    <= 1'b1;
+        end
+        else if (OversamplingTick) begin
             if (RxD_sync[1] == 1'b1 && Filter_cnt != 2'b11) Filter_cnt <= Filter_cnt + 1'd1;
             else if (RxD_sync[1] == 1'b0 && Filter_cnt != 2'b00) Filter_cnt <= Filter_cnt - 1'd1;
 
@@ -140,38 +155,49 @@ module async_receiver (
         end
     endfunction
     localparam l2o = log2(Oversampling);
-    reg [l2o-2:0] OversamplingCnt = 0;
-    always @(posedge clk) if (OversamplingTick) OversamplingCnt <= (RxD_state == 0) ? 1'd0 : OversamplingCnt + 1'd1;
+    reg [l2o-2:0] OversamplingCnt;
+    always @(posedge clk) begin
+        if (rst) OversamplingCnt <= 0;
+        else if (OversamplingTick) OversamplingCnt <= (RxD_state == 0) ? 1'd0 : OversamplingCnt + 1'd1;
+    end
     wire sampleNow = OversamplingTick && (OversamplingCnt == Oversampling / 2 - 1);
 `endif
 
     // now we can accumulate the RxD bits in a shift-register
     always @(posedge clk)
-        case (RxD_state)
+        if (rst) begin
+            RxD_state <= 4'b0000;
+        end
+        else begin
+            case (RxD_state)
 
 `ifdef SIMULATION
-            4'b0000: if (~RxD_bit) RxD_state <= 4'b1000;  // start bit found?
+                4'b0000: if (~RxD_bit) RxD_state <= 4'b1000;  // start bit found?
 `else
-            4'b0000: if (~RxD_bit) RxD_state <= 4'b0001;  // start bit found?
+                4'b0000: if (~RxD_bit) RxD_state <= 4'b0001;  // start bit found?
 `endif
-            4'b0001: if (sampleNow) RxD_state <= 4'b1000;  // sync start bit to sampleNow
-            4'b1000: if (sampleNow) RxD_state <= 4'b1001;  // bit 0
-            4'b1001: if (sampleNow) RxD_state <= 4'b1010;  // bit 1
-            4'b1010: if (sampleNow) RxD_state <= 4'b1011;  // bit 2
-            4'b1011: if (sampleNow) RxD_state <= 4'b1100;  // bit 3
-            4'b1100: if (sampleNow) RxD_state <= 4'b1101;  // bit 4
-            4'b1101: if (sampleNow) RxD_state <= 4'b1110;  // bit 5
-            4'b1110: if (sampleNow) RxD_state <= 4'b1111;  // bit 6
-            4'b1111: if (sampleNow) RxD_state <= 4'b0010;  // bit 7
-            4'b0010: if (sampleNow) RxD_state <= 4'b0000;  // stop bit
-            default: RxD_state <= 4'b0000;
-        endcase
+                4'b0001: if (sampleNow) RxD_state <= 4'b1000;  // sync start bit to sampleNow
+                4'b1000: if (sampleNow) RxD_state <= 4'b1001;  // bit 0
+                4'b1001: if (sampleNow) RxD_state <= 4'b1010;  // bit 1
+                4'b1010: if (sampleNow) RxD_state <= 4'b1011;  // bit 2
+                4'b1011: if (sampleNow) RxD_state <= 4'b1100;  // bit 3
+                4'b1100: if (sampleNow) RxD_state <= 4'b1101;  // bit 4
+                4'b1101: if (sampleNow) RxD_state <= 4'b1110;  // bit 5
+                4'b1110: if (sampleNow) RxD_state <= 4'b1111;  // bit 6
+                4'b1111: if (sampleNow) RxD_state <= 4'b0010;  // bit 7
+                4'b0010: if (sampleNow) RxD_state <= 4'b0000;  // stop bit
+                default: RxD_state <= 4'b0000;
+            endcase
+        end
 
-    always @(posedge clk) if (sampleNow && RxD_state[3]) RxD_data <= {RxD_bit, RxD_data[7:1]};
+    always @(posedge clk) begin
+        if (rst) RxD_data <= 8'b0;
+        else if (sampleNow && RxD_state[3]) RxD_data <= {RxD_bit, RxD_data[7:1]};
+    end
 
     //reg RxD_data_error = 0;
     always @(posedge clk) begin
-        if (RxD_clear) RxD_data_ready <= 0;
+        if (rst || RxD_clear) RxD_data_ready <= 0;
         else
             RxD_data_ready <= RxD_data_ready |
                 (sampleNow && RxD_state == 4'b0010 && RxD_bit);  // make sure a stop bit is received
@@ -181,12 +207,16 @@ module async_receiver (
 `ifdef SIMULATION
     assign RxD_idle = 0;
 `else
-    reg [l2o+1:0] GapCnt = 0;
+    reg [l2o+1:0] GapCnt;
     always @(posedge clk)
-        if (RxD_state != 0) GapCnt <= 0;
+        if (rst) GapCnt <= 0;
+        else if (RxD_state != 0) GapCnt <= 0;
         else if (OversamplingTick & ~GapCnt[log2(Oversampling)+1]) GapCnt <= GapCnt + 1'h1;
     assign RxD_idle = GapCnt[l2o+1];
-    always @(posedge clk) RxD_endofpacket <= OversamplingTick & ~GapCnt[l2o+1] & &GapCnt[l2o:0];
+    always @(posedge clk) begin
+        if (rst) RxD_endofpacket <= 1'b0;
+        else RxD_endofpacket <= OversamplingTick & ~GapCnt[l2o+1] & &GapCnt[l2o:0];
+    end
 `endif
 
 endmodule
