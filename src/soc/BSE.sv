@@ -72,7 +72,11 @@ module BSE (
     data_t rsp_data;
 
     always_comb begin
+        rsp_ready = req_isu ? ISU_RAM_ready : IFU_RAM_ready;
+
         tmp_state = reg_state;
+        if (reg_state == state_work && req_write && req_done)
+            tmp_state = state_idle;
         if (reg_state == state_send && rsp_ready)
             tmp_state = state_idle;
 
@@ -93,8 +97,6 @@ module BSE (
 
         RAM_IFU_valid = !rst && reg_state == state_send && !req_isu;
         RAM_ISU_valid = !rst && reg_state == state_send && req_isu;
-
-        rsp_ready = req_isu ? ISU_RAM_ready : IFU_RAM_ready;
 
         unique0 case (req_be_n)
             4'b1110: rsp_data = req_sign ? {{24{rsp_rdata[7]}}, rsp_rdata[7:0]} : {24'b0, rsp_rdata[7:0]};
@@ -145,7 +147,9 @@ module BSE (
 `endif
         end
         else begin
-            unique case (reg_state)
+            reg_state <= tmp_state;
+
+            unique case (tmp_state)
                 state_idle: begin
                     if (req_fire) begin
                         reg_state <= state_work;
@@ -178,14 +182,9 @@ module BSE (
                 end
 
                 state_work: begin
-                    if (req_done) begin
-                        if (req_write) begin
-                            reg_state <= state_idle;
-                        end
-                        else begin
-                            rsp_rdata <= RAM_rdata;
-                            reg_state     <= state_send;
-                        end
+                    if (req_done && !req_write) begin
+                        rsp_rdata <= RAM_rdata;
+                        reg_state <= state_send;
                     end
                     else begin
                         cyc <= cyc + 1'b1;
@@ -193,36 +192,7 @@ module BSE (
                 end
 
                 state_send: begin
-                    if (rsp_ready) begin
-                        if (req_fire) begin
-                            reg_state <= state_work;
-                            cyc <= '0;
-                            if (IFU_RAM_valid) begin
-                                req_addr <= IFU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-                                req_wdata <= '0;
-                                req_be_n <= 4'b0000;
-                                req_write <= 1'b0;
-                                req_isu <= 1'b0;
-                                req_gr <= '0;
-`ifdef SIMU
-                                req_Commit <= IFU_RAM_data.Commit;
-`endif
-                            end else begin
-                                req_addr <= ISU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-                                req_write <= ISU_RAM_data.oplsu[2];
-                                req_isu <= 1'b1;
-                                req_gr <= ISU_RAM_data.gr;
-                                req_wdata <= ISU_RAM_data.data << {ISU_RAM_data.addr[ADDR_L-1:0], 3'b0};
-                                req_be_n <= ISU_RAM_data.oplsu[1] ? 4'b0000 :
-                                    ~(4'b0001 << ISU_RAM_data.addr[ADDR_L-1:0]);
-`ifdef SIMU
-                                req_Commit <= ISU_RAM_data.Commit;
-`endif
-                            end
-                        end else begin
-                            reg_state <= state_idle;
-                        end
-                    end
+                    // Hold the response until the selected consumer is ready.
                 end
             endcase
         end
