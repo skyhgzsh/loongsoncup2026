@@ -40,10 +40,9 @@ module BSE (
     input  logic     ISU_RAM_ready
 );
 
-    typedef enum logic [1:0] {
-        state_idle = 2'b00,
-        state_work = 2'b01,
-        state_send = 2'b10
+    typedef enum logic {
+        state_idle = 1'b0,
+        state_work = 1'b1
     } state_t;
 
     localparam int RAM_CYC = (CLK_FREQ + RAM_FREQ - 1) / RAM_FREQ;
@@ -56,7 +55,6 @@ module BSE (
     addr_sub_t req_addr;
     data_t     req_wdata;
     strb_t     req_be_n;
-    data_t     rsp_rdata;
     logic      req_write;
     logic      req_isu;
     logic      req_sign;
@@ -69,15 +67,27 @@ module BSE (
     logic  req_fire;
     logic  req_done;
     logic  rsp_ready;
+    logic  rsp_fire;
+    logic  rsp_fill;
+    logic  rsp_valid;
+    logic  rsp_isu;
+    logic  rsp_slot_ready;
     data_t rsp_data;
+    gpr_t  rsp_gr;
+    data_t rsp_fill_data;
+
+`ifdef SIMU
+    Commit_t rsp_Commit;
+`endif
 
     always_comb begin
-        rsp_ready = req_isu ? ISU_RAM_ready : IFU_RAM_ready;
+        rsp_ready = rsp_isu ? ISU_RAM_ready : IFU_RAM_ready;
+        rsp_fire  = !rst && rsp_valid && rsp_ready;
+        rsp_slot_ready = !rsp_valid || rsp_fire;
+        rsp_fill  = !rst && reg_state == state_work && req_done && !req_write && rsp_slot_ready;
 
         tmp_state = reg_state;
-        if (reg_state == state_work && req_write && req_done)
-            tmp_state = state_idle;
-        if (reg_state == state_send && rsp_ready)
+        if (reg_state == state_work && req_done && (req_write || rsp_slot_ready))
             tmp_state = state_idle;
 
         // IFU wins when both request streams target this RAM.  The losing
@@ -95,39 +105,38 @@ module BSE (
         RAM_wdata = req_wdata;
         RAM_be_n  = req_be_n;
 
-        RAM_IFU_valid = !rst && reg_state == state_send && !req_isu;
-        RAM_ISU_valid = !rst && reg_state == state_send && req_isu;
+        RAM_IFU_valid = !rst && rsp_valid && !rsp_isu;
+        RAM_ISU_valid = !rst && rsp_valid && rsp_isu;
 
         unique0 case (req_be_n)
-            4'b1110: rsp_data = req_sign ? {{24{rsp_rdata[7]}}, rsp_rdata[7:0]} : {24'b0, rsp_rdata[7:0]};
-            4'b1101: rsp_data = req_sign ? {{24{rsp_rdata[15]}}, rsp_rdata[15:8]} : {24'b0, rsp_rdata[15:8]};
-            4'b1011: rsp_data = req_sign ? {{24{rsp_rdata[23]}}, rsp_rdata[23:16]} : {24'b0, rsp_rdata[23:16]};
-            4'b0111: rsp_data = req_sign ? {{24{rsp_rdata[31]}}, rsp_rdata[31:24]} : {24'b0, rsp_rdata[31:24]};
-            default: rsp_data = rsp_rdata;
+            4'b1110: rsp_fill_data = req_sign ? {{24{RAM_rdata[7]}}, RAM_rdata[7:0]} : {24'b0, RAM_rdata[7:0]};
+            4'b1101: rsp_fill_data = req_sign ? {{24{RAM_rdata[15]}}, RAM_rdata[15:8]} : {24'b0, RAM_rdata[15:8]};
+            4'b1011: rsp_fill_data = req_sign ? {{24{RAM_rdata[23]}}, RAM_rdata[23:16]} : {24'b0, RAM_rdata[23:16]};
+            4'b0111: rsp_fill_data = req_sign ? {{24{RAM_rdata[31]}}, RAM_rdata[31:24]} : {24'b0, RAM_rdata[31:24]};
+            default: rsp_fill_data = RAM_rdata;
         endcase
 
-        RAM_IFU_data.data = rsp_rdata;
+        RAM_IFU_data.data = rsp_data;
 
         RAM_ISU_data.data = rsp_data;
-        RAM_ISU_data.gr   = req_gr;
+        RAM_ISU_data.gr   = rsp_gr;
 `ifdef SIMU
-        RAM_IFU_data.Commit      = req_Commit;
-        RAM_IFU_data.Commit.data = rsp_rdata;
-        RAM_ISU_data.Commit      = req_Commit;
-        RAM_ISU_data.Commit.data = rsp_data;
+        RAM_IFU_data.Commit = rsp_Commit;
+        RAM_ISU_data.Commit = rsp_Commit;
 
-        trace_isu_valid  = !rst && req_isu && reg_state != state_idle;
+        trace_isu_valid  = !rst && req_isu && reg_state == state_work;
         trace_store_done = !rst && req_isu && req_write && req_done;
         trace_commit     = req_Commit;
-        if (!req_write && reg_state == state_send) begin
-            trace_commit.data = rsp_data;
+        if (!req_write && reg_state == state_work && req_done) begin
+            trace_commit.data = rsp_fill_data;
         end
 `endif
     end
 
     always_comb begin
-        // A write has no response.  A read captures the bus value and holds
-        // it in state_send until the selected consumer accepts it.
+        // A store has no IFU/WBU response.  A load fills the independent
+        // response slot when the SRAM cycle completes; if that slot is still
+        // occupied, the request side holds this work item at the done cycle.
         req_done = reg_state == state_work && cyc == cyc_t'(RAM_CYC - 1);
     end
 
@@ -138,16 +147,34 @@ module BSE (
             req_addr  <= '0;
             req_wdata <= '0;
             req_be_n  <= 4'b1111;
-            rsp_rdata <= '0;
             req_write <= 1'b0;
             req_isu   <= 1'b0;
             req_gr    <= '0;
+            rsp_valid <= 1'b0;
+            rsp_isu   <= 1'b0;
+            rsp_data  <= '0;
+            rsp_gr    <= '0;
 `ifdef SIMU
             req_Commit <= '0;
+            rsp_Commit <= '0;
 `endif
         end
         else begin
             reg_state <= tmp_state;
+
+            if (rsp_fill) begin
+                rsp_valid <= 1'b1;
+                rsp_isu   <= req_isu;
+                rsp_data  <= req_isu ? rsp_fill_data : RAM_rdata;
+                rsp_gr    <= req_gr;
+`ifdef SIMU
+                rsp_Commit      <= req_Commit;
+                rsp_Commit.data <= req_isu ? rsp_fill_data : RAM_rdata;
+`endif
+            end
+            else if (rsp_fire) begin
+                rsp_valid <= 1'b0;
+            end
 
             unique case (tmp_state)
                 state_idle: begin
@@ -182,17 +209,9 @@ module BSE (
                 end
 
                 state_work: begin
-                    if (req_done && !req_write) begin
-                        rsp_rdata <= RAM_rdata;
-                        reg_state <= state_send;
-                    end
-                    else begin
+                    if (!req_done) begin
                         cyc <= cyc + 1'b1;
                     end
-                end
-
-                state_send: begin
-                    // Hold the response until the selected consumer is ready.
                 end
             endcase
         end
