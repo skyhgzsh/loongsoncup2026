@@ -7,6 +7,7 @@ import ISA::*;
 
 // One independent asynchronous-SRAM controller.  BSE and EXT instantiate
 // this controller separately, so their reg_state and response slots are distinct.
+// Board-facing pins are registered here so the external timing path is flop-to-pin.
 // Word accesses are expected to be aligned; byte accesses select one lane.
 module EXT (
     input logic clk,
@@ -17,6 +18,10 @@ module EXT (
     output logic      RAM_wen,
     output data_t     RAM_wdata,
     output strb_t     RAM_be_n,
+    output logic      RAM_ce_n,
+    output logic      RAM_oe_n,
+    output logic      RAM_we_n,
+    output logic      RAM_data_oe,
     input  data_t     RAM_rdata,
 
     input  logic     IFU_RAM_valid,
@@ -89,12 +94,6 @@ module EXT (
 
         req_sign = 1;
 
-        RAM_valid = !rst && reg_state == state_work;
-        RAM_addr  = req_addr;
-        RAM_wen   = req_write;
-        RAM_wdata = req_wdata;
-        RAM_be_n  = req_be_n;
-
         RAM_IFU_valid = !rst && reg_state == state_send && !req_isu;
         RAM_ISU_valid = !rst && reg_state == state_send && req_isu;
 
@@ -134,14 +133,23 @@ module EXT (
     always_ff @(posedge clk) begin
         if (rst) begin
             reg_state     <= state_idle;
-            cyc       <= '0;
-            req_addr  <= '0;
-            req_wdata <= '0;
-            req_be_n  <= 4'b1111;
-            rsp_rdata <= '0;
-            req_write <= 1'b0;
-            req_isu   <= 1'b0;
-            req_gr    <= '0;
+            cyc           <= '0;
+            req_addr      <= '0;
+            req_wdata     <= '0;
+            req_be_n      <= 4'b1111;
+            rsp_rdata     <= '0;
+            req_write     <= 1'b0;
+            req_isu       <= 1'b0;
+            req_gr        <= '0;
+            RAM_valid     <= 1'b0;
+            RAM_addr      <= '0;
+            RAM_wen       <= 1'b0;
+            RAM_wdata     <= '0;
+            RAM_be_n      <= 4'b1111;
+            RAM_ce_n      <= 1'b1;
+            RAM_oe_n      <= 1'b1;
+            RAM_we_n      <= 1'b1;
+            RAM_data_oe   <= 1'b0;
 `ifdef SIMU
             req_Commit <= '0;
 `endif
@@ -162,6 +170,15 @@ module EXT (
                             req_write <= 1'b0;
                             req_isu   <= 1'b0;
                             req_gr    <= '0;
+                            RAM_addr  <= IFU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
+                            RAM_wdata <= '0;
+                            RAM_be_n  <= 4'b0000;
+                            RAM_wen   <= 1'b0;
+                            RAM_valid <= 1'b1;
+                            RAM_ce_n  <= 1'b0;
+                            RAM_oe_n  <= 1'b0;
+                            RAM_we_n  <= 1'b1;
+                            RAM_data_oe <= 1'b0;
 `ifdef SIMU
                             req_Commit <= IFU_RAM_data.Commit;
 `endif
@@ -174,6 +191,16 @@ module EXT (
                             req_wdata <= ISU_RAM_data.data << {ISU_RAM_data.addr[ADDR_L-1:0], 3'b0};
                             req_be_n <= ISU_RAM_data.oplsu[1] ? 4'b0000 :
                                 ~(4'b0001 << ISU_RAM_data.addr[ADDR_L-1:0]);
+                            RAM_addr  <= ISU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
+                            RAM_wdata <= ISU_RAM_data.data << {ISU_RAM_data.addr[ADDR_L-1:0], 3'b0};
+                            RAM_be_n  <= ISU_RAM_data.oplsu[1] ? 4'b0000 :
+                                ~(4'b0001 << ISU_RAM_data.addr[ADDR_L-1:0]);
+                            RAM_wen   <= ISU_RAM_data.oplsu[2];
+                            RAM_valid <= 1'b1;
+                            RAM_ce_n  <= 1'b0;
+                            RAM_oe_n  <= ISU_RAM_data.oplsu[2] ? 1'b1 : 1'b0;
+                            RAM_we_n  <= ISU_RAM_data.oplsu[2] ? 1'b0 : 1'b1;
+                            RAM_data_oe <= ISU_RAM_data.oplsu[2];
 `ifdef SIMU
                             req_Commit <= ISU_RAM_data.Commit;
 `endif
@@ -195,6 +222,15 @@ module EXT (
                     // Hold the response until the selected consumer is ready.
                 end
             endcase
+
+            if (reg_state == state_work && req_done && !req_fire) begin
+                RAM_valid   <= 1'b0;
+                RAM_ce_n    <= 1'b1;
+                RAM_oe_n    <= 1'b1;
+                RAM_we_n    <= 1'b1;
+                RAM_data_oe <= 1'b0;
+                RAM_wen     <= 1'b0;
+            end
         end
     end
 

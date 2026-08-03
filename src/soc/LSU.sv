@@ -61,8 +61,8 @@ module LSU (
     output wire        ext_ram_oe_n,
     output wire        ext_ram_we_n,
 
-    output logic txd,
-    input  wire  rxd
+    output wire txd,
+    input  wire rxd
 );
 
     //=========================================================================
@@ -96,6 +96,10 @@ module LSU (
     logic      bse_ram_wen;
     data_t     bse_ram_wdata;
     strb_t     bse_ram_be_n;
+    logic      bse_ram_ce_n;
+    logic      bse_ram_oe_n;
+    logic      bse_ram_we_n;
+    logic      bse_ram_data_oe;
     data_t     bse_ram_rdata;
 
     logic      ext_ram_valid;
@@ -103,6 +107,10 @@ module LSU (
     logic      ext_ram_wen;
     data_t     ext_ram_wdata;
     strb_t     ext_ram_be_n_i;
+    logic      ext_ram_ce_n_q;
+    logic      ext_ram_oe_n_q;
+    logic      ext_ram_we_n_q;
+    logic      ext_ram_data_oe_q;
     data_t     ext_ram_rdata;
 
     logic     bse_ifu_req_valid;
@@ -146,6 +154,10 @@ module LSU (
           .RAM_wen         (bse_ram_wen),
           .RAM_wdata       (bse_ram_wdata),
           .RAM_be_n        (bse_ram_be_n),
+          .RAM_ce_n        (bse_ram_ce_n),
+          .RAM_oe_n        (bse_ram_oe_n),
+          .RAM_we_n        (bse_ram_we_n),
+          .RAM_data_oe     (bse_ram_data_oe),
           .RAM_rdata       (bse_ram_rdata),
           .IFU_RAM_valid   (bse_ifu_req_valid),
           .IFU_RAM_data    (bse_ifu_req_data),
@@ -174,6 +186,10 @@ module LSU (
           .RAM_wen         (ext_ram_wen),
           .RAM_wdata       (ext_ram_wdata),
           .RAM_be_n        (ext_ram_be_n_i),
+          .RAM_ce_n        (ext_ram_ce_n_q),
+          .RAM_oe_n        (ext_ram_oe_n_q),
+          .RAM_we_n        (ext_ram_we_n_q),
+          .RAM_data_oe     (ext_ram_data_oe_q),
           .RAM_rdata       (ext_ram_rdata),
           .IFU_RAM_valid   (ext_ifu_req_valid),
           .IFU_RAM_data    (ext_ifu_req_data),
@@ -197,21 +213,21 @@ module LSU (
     assign bse_ram_rdata = base_ram_data;
     assign ext_ram_rdata = ext_ram_data;
 
-    // Active-low board controls are derived independently for each RAM.  A
-    // controller releases its data bus whenever it is not writing.
+    // Active-low board controls are registered by BSE/EXT.  The LSU only
+    // wires them through and uses the registered write-enable to gate the bus.
     assign base_ram_addr = bse_ram_addr;
     assign base_ram_be_n = bse_ram_be_n;
-    assign base_ram_ce_n = !bse_ram_valid;
-    assign base_ram_oe_n = !(bse_ram_valid && !bse_ram_wen);
-    assign base_ram_we_n = !(bse_ram_valid && bse_ram_wen);
-    assign base_ram_data = bse_ram_valid && bse_ram_wen ? bse_ram_wdata : 'z;
+    assign base_ram_ce_n = bse_ram_ce_n;
+    assign base_ram_oe_n = bse_ram_oe_n;
+    assign base_ram_we_n = bse_ram_we_n;
+    assign base_ram_data = bse_ram_data_oe ? bse_ram_wdata : 'z;
 
     assign ext_ram_addr = ext_ram_addr_i;
     assign ext_ram_be_n = ext_ram_be_n_i;
-    assign ext_ram_ce_n = !ext_ram_valid;
-    assign ext_ram_oe_n = !(ext_ram_valid && !ext_ram_wen);
-    assign ext_ram_we_n = !(ext_ram_valid && ext_ram_wen);
-    assign ext_ram_data = ext_ram_valid && ext_ram_wen ? ext_ram_wdata : 'z;
+    assign ext_ram_ce_n = ext_ram_ce_n_q;
+    assign ext_ram_oe_n = ext_ram_oe_n_q;
+    assign ext_ram_we_n = ext_ram_we_n_q;
+    assign ext_ram_data = ext_ram_data_oe_q ? ext_ram_wdata : 'z;
 
     // Requests are routed by address domain.  Each controller arbitrates its
     // own IFU/ISU inputs, so BaseRAM and ExtRAM can be active simultaneously.
@@ -305,6 +321,8 @@ module LSU (
     logic         uart_tx_start;
     logic  [ 7:0] uart_tx_data;
     logic         uart_txd_raw;
+    (* IOB = "TRUE" *) logic uart_txd_buffer;
+    (* IOB = "TRUE" *) logic uart_rxd_buffer;
     logic         uart_tx_busy;
     logic         uart_rx_ready;
     logic         uart_rx_clear;
@@ -329,21 +347,33 @@ module LSU (
     ) u_async_receiver (
         .clk           (clk),
         .rst           (rst),
-        .RxD           (rxd),
+        .RxD           (uart_rxd_buffer),
         .RxD_data_ready(uart_rx_ready),
         .RxD_clear     (uart_rx_clear),
         .RxD_data      (uart_rx_data)
     );
 
+    assign txd = uart_txd_buffer;
+
+    always_ff @(posedge clk) begin
+        if (rst) uart_txd_buffer <= 1'b1;
+        else uart_txd_buffer <= uart_txd_raw;
+    end
+
+    always_ff @(posedge clk) begin
+        if (rst) uart_rxd_buffer <= 1'b1;
+        else uart_rxd_buffer <= rxd;
+    end
+
     always_comb begin
-        uart_addr        = ISU_LSU_data.addr[ADDR_H:0] - UART_BASE_ADDR[ADDR_H:0];
-        uart_offset      = uart_addr[5:0];
-        uart_reg_access  = !isu_is_word && uart_offset <= 6'd5;
-        uart_req_data    = uart_reg_access && uart_offset == UART_DATA_OFFS[5:0];
-        uart_wbyte       = ISU_LSU_data.data[7:0];
-        uart_dlab        = uart_lcr[7];
-        uart_tx_ready    = !(uart_tx_busy || uart_tx_start);
-        uart_tx_write    = isu_is_store && uart_req_data && !uart_dlab;
+        uart_addr       = ISU_LSU_data.addr[ADDR_H:0] - UART_BASE_ADDR[ADDR_H:0];
+        uart_offset     = uart_addr[5:0];
+        uart_reg_access = !isu_is_word && uart_offset <= 6'd5;
+        uart_req_data   = uart_reg_access && uart_offset == UART_DATA_OFFS[5:0];
+        uart_wbyte      = ISU_LSU_data.data[7:0];
+        uart_dlab       = uart_lcr[7];
+        uart_tx_ready   = !(uart_tx_busy || uart_tx_start);
+        uart_tx_write   = isu_is_store && uart_req_data && !uart_dlab;
 
         uart_read_data = '0;
         if (!isu_is_store && uart_reg_access) begin
@@ -370,8 +400,8 @@ module LSU (
         uart_req_valid = !rst && ISU_LSU_valid && isu_is_uart;
         uart_req_ready = !rst && (!uart_rsp_valid || uart_rsp_ready) &&
             !(uart_req_valid && uart_tx_write && !uart_tx_ready);
-        uart_req_fire  = uart_req_valid && uart_req_ready;
-        uart_rx_clear  = rst || (uart_req_fire && !isu_is_store && uart_req_data && !uart_dlab);
+        uart_req_fire = uart_req_valid && uart_req_ready;
+        uart_rx_clear = rst || (uart_req_fire && !isu_is_store && uart_req_data && !uart_dlab);
 
         if (isu_is_uart) begin
             LSU_ISU_ready = uart_req_ready;
@@ -388,7 +418,6 @@ module LSU (
             LSU_ISU_ready = 1'b0;
         end
 
-        txd = !rst ? uart_txd_raw : 1'b1;
     end
 
     // WBU is a single response stream.  The selected source receives ready;

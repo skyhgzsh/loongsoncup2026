@@ -140,6 +140,61 @@ set_property -dict {PACKAGE_PIN AD23 IOSTANDARD LVCMOS33} [get_ports ext_ram_ce_
 set_property -dict {PACKAGE_PIN AB19 IOSTANDARD LVCMOS33} [get_ports ext_ram_oe_n]
 set_property -dict {PACKAGE_PIN AD19 IOSTANDARD LVCMOS33} [get_ports ext_ram_we_n]
 
+# Use fast output edges on all top-level output-capable board pins.
+set_property SLEW FAST [get_ports -quiet {
+    txd
+    base_ram_addr[*]
+    base_ram_be_n[*]
+    base_ram_ce_n
+    base_ram_oe_n
+    base_ram_we_n
+    base_ram_data[*]
+    ext_ram_addr[*]
+    ext_ram_be_n[*]
+    ext_ram_ce_n
+    ext_ram_oe_n
+    ext_ram_we_n
+    ext_ram_data[*]
+}]
+
+# Board I/O datapath budgets relative to the 200 MHz SoC clock.
+# clk_50M is the reference clock input and is intentionally excluded here.
+set soc_clk [get_clocks -quiet clk_out1_clk_boost]
+
+set pure_input_budget 2.70
+set pure_output_budget 4.60
+set io_input_budget 2.70
+set io_output_budget 4.60
+
+set pure_output_ports [get_ports -quiet {
+    txd
+    base_ram_addr[*]
+    base_ram_be_n[*]
+    base_ram_ce_n
+    base_ram_oe_n
+    base_ram_we_n
+    ext_ram_addr[*]
+    ext_ram_be_n[*]
+    ext_ram_ce_n
+    ext_ram_oe_n
+    ext_ram_we_n
+}]
+
+set io_ports [get_ports -quiet {
+    base_ram_data[*]
+    ext_ram_data[*]
+}]
+
+set pure_input_ports [get_ports -quiet {
+    reset_btn
+    rxd
+}]
+
+set_max_delay $pure_output_budget -datapath_only -from $soc_clk -to $pure_output_ports
+set_max_delay $io_output_budget -datapath_only -from $soc_clk -to $io_ports
+set_max_delay $io_input_budget -datapath_only -from $io_ports -to $soc_clk
+set_max_delay $pure_input_budget -datapath_only -from $pure_input_ports -to $soc_clk
+
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
 set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
