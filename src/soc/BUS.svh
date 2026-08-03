@@ -77,12 +77,13 @@ package BUS;
     } ISU_MUL_t;
 
     typedef struct packed {
-        OpLsu_t  oplsu;
-        waddr_t  addr;
-        data_t   data;
-        gpr_t    gr;
+        OpLsu_t     oplsu;
+        addr_dom_t  addr_dom;
+        waddr_sub_t addr_sub;
+        data_t      data;
+        gpr_t       gr;
 `ifdef SIMU
-        Commit_t Commit;
+        Commit_t    Commit;
 `endif
     } ISU_LSU_t;
 

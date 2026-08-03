@@ -97,6 +97,11 @@ module ISU (
     data_t        exec_src1;
     data_t        exec_src2;
 
+    logic [11:0] addr_lo_sum;
+
+    logic addr_s1;
+    logic addr_a1;
+
 `ifdef SIMU
     // Architectural metadata follows the instruction through every execution
     // path.  The result-producing unit updates data; LSU updates memory fields.
@@ -203,9 +208,28 @@ module ISU (
         ISU_MUL_data.gr   = rd;
 
         ISU_LSU_data.oplsu = OpLsu_t'(OpSub);
-        ISU_LSU_data.addr  = Rsrc1[ADDR_H:0] + imm_low[ADDR_H:0];
-        ISU_LSU_data.data  = Rsrc2;
-        ISU_LSU_data.gr    = rd;
+
+        addr_lo_sum = {1'b0, Rsrc1[10:0]} + {1'b0, imm_low[10:0]};
+
+        addr_a1 = addr_lo_sum[11] && !imm_low[11] && &Rsrc1[21:11];
+        addr_s1 = !addr_lo_sum[11] && imm_low[11] && ~|Rsrc1[21:11];
+
+        unique case (Rsrc1[ADDR_DOM_H:ADDR_DOM_L])
+            3'b010: ISU_LSU_data.addr_dom = 3'b001;
+            3'b011: ISU_LSU_data.addr_dom = 3'b100;
+            3'b100: ISU_LSU_data.addr_dom = 3'b100;
+            3'b101: ISU_LSU_data.addr_dom = 3'b100;
+            3'b110: ISU_LSU_data.addr_dom = 3'b100;
+            3'b111: ISU_LSU_data.addr_dom = 3'b000;
+
+            3'b000: ISU_LSU_data.addr_dom = addr_a1 ? 3'b001 : 3'b000;
+            3'b001: ISU_LSU_data.addr_dom = addr_s1 ? 3'b000 : 3'b001;
+        endcase
+
+        ISU_LSU_data.addr_sub = Rsrc1[ADDR_SUB_H:0] + imm_low[ADDR_SUB_H:0];
+
+        ISU_LSU_data.data = Rsrc2;
+        ISU_LSU_data.gr   = rd;
 
 `ifdef SIMU
         if (Fu == FuLsu) begin
