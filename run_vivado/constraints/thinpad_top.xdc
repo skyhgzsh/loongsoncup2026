@@ -143,3 +143,20 @@ set_property -dict {PACKAGE_PIN AD19 IOSTANDARD LVCMOS33} [get_ports ext_ram_we_
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
 set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
+
+# Use fast output edges on all top-level output-capable board pins.
+set_property SLEW FAST [get_ports -quiet {
+    txd
+    base_ram_addr[*]
+    base_ram_be_n[*]
+    base_ram_ce_n
+    base_ram_oe_n
+    base_ram_we_n
+    base_ram_data[*]
+    ext_ram_addr[*]
+    ext_ram_be_n[*]
+    ext_ram_ce_n
+    ext_ram_oe_n
+    ext_ram_we_n
+    ext_ram_data[*]
+}]

@@ -5,75 +5,68 @@
 
 import CFG::*;
 import BUS::*;
+import ISA::*;
 
 module urt_tb;
     logic clk = 1'b0;
     logic rst = 1'b1;
-    logic Rx  = 1'b1;
-    logic Tx;
-    logic [15:0] leds;
-    logic [7:0]  dpy0;
-    logic [7:0]  dpy1;
+    logic rxd = 1'b1;
+    logic txd;
 
     logic     req_valid;
-    MEM_req_t req_data;
+    ISU_LSU_t req_data;
     logic     req_ready;
     logic     rsp_valid;
-    GPR_W_t   rsp_data;
+    WBU_t     rsp_data;
     logic     rsp_ready = 1'b1;
 
+`ifdef SIMU
+    logic    trace_isu_valid;
+    logic    trace_store_done;
+    Commit_t trace_commit;
+`endif
+
     URT dut (
-        .clk          (clk),
-        .rst          (rst),
-        .Tx           (Tx),
-        .Rx           (Rx),
-        .ISU_URT_valid(req_valid),
-        .ISU_URT_data (req_data),
-        .URT_ISU_ready(req_ready),
-        .URT_ISU_valid(rsp_valid),
-        .URT_ISU_data (rsp_data),
-        .ISU_URT_ready(rsp_ready),
-        .leds         (leds),
-        .dpy0         (dpy0),
-        .dpy1         (dpy1)
+        .clk,
+        .rst,
+        .ISU_RAM_valid(req_valid),
+        .ISU_RAM_data (req_data),
+        .RAM_ISU_ready(req_ready),
+        .RAM_ISU_valid(rsp_valid),
+        .RAM_ISU_data (rsp_data),
+        .ISU_RAM_ready(rsp_ready),
+`ifdef SIMU
+        .trace_isu_valid(trace_isu_valid),
+        .trace_store_done(trace_store_done),
+        .trace_commit    (trace_commit),
+`endif
+        .txd,
+        .rxd
     );
 
     always #5 clk = ~clk;
 
-    function automatic MEM_req_t byte_request(
-        input logic wen,
-        input logic [1:0] word,
-        input strb_t strb,
-        input logic [7:0] value,
-        input logic sign,
-        input gpr_t rd
+    function automatic ISU_LSU_t request(
+        input OpLsu_t      op,
+        input logic [ 5:0] offset,
+        input data_t       data,
+        input gpr_t        gr
     );
-        MEM_req_t request;
+        ISU_LSU_t item;
         begin
-            request       = '0;
-            request.wen   = wen;
-            request.addr  = addr_sub_t'(word);
-            request.strb  = strb;
-            request.sign  = sign;
-            request.extra = rd;
-            unique case (strb)
-                4'b0001: request.wdata[7:0]   = value;
-                4'b0010: request.wdata[15:8]  = value;
-                4'b0100: request.wdata[23:16] = value;
-                4'b1000: request.wdata[31:24] = value;
-                default: request.wdata = '0;
-            endcase
-            return request;
+            item       = '0;
+            item.oplsu = op;
+            item.addr  = waddr_t'(UART_BASE_ADDR[ADDR_H:0] + waddr_t'(offset));
+            item.data  = data;
+            item.gr    = gr;
+            return item;
         end
     endfunction
 
-    task automatic issue_request(input MEM_req_t request);
+    task automatic issue_request(input ISU_LSU_t item);
         begin
-            // Present a request before a rising edge, then hold it until the
-            // ready/valid handshake.  The device is allowed to take a write
-            // in one cycle and a read whenever its response slot is free.
             @(negedge clk);
-            req_data  = request;
+            req_data  = item;
             req_valid = 1'b1;
             do begin
                 @(posedge clk);
@@ -84,48 +77,66 @@ module urt_tb;
         end
     endtask
 
-    task automatic read_byte(
-        input logic [1:0] word,
-        input strb_t strb,
-        input logic sign,
-        input gpr_t rd,
-        output data_t value
+    task automatic read_reg(
+        input logic [5:0] offset,
+        input gpr_t       gr,
+        output data_t     value
     );
-        MEM_req_t request;
         begin
-            request = byte_request(1'b0, word, strb, '0, sign, rd);
-            issue_request(request);
+            issue_request(request(LsuLdB, offset, '0, gr));
             do begin
                 @(posedge clk);
             end while (!rsp_valid);
-            if (rsp_data.rd !== rd) begin
-                $fatal(1, "UART response rd=%0d, expected %0d", rsp_data.rd, rd);
+            if (rsp_data.gr !== gr) begin
+                $fatal(1, "UART response gr=%0d, expected %0d", rsp_data.gr, gr);
             end
             value = rsp_data.data;
+            @(negedge clk);
+        end
+    endtask
+
+    task automatic write_reg(input logic [5:0] offset, input logic [7:0] value);
+        begin
+            issue_request(request(LsuStB, offset, {24'b0, value}, '0));
+        end
+    endtask
+
+    task automatic expect_tx_byte(input logic [7:0] expected);
+        begin
+            @(negedge clk);
+            while (txd !== 1'b0) @(negedge clk);
+            for (int i = 0; i < 8; i++) begin
+                @(negedge clk);
+                if (txd !== expected[i]) begin
+                    $fatal(1, "UART TX bit[%0d]=%b expected %b",
+                           i, txd, expected[i]);
+                end
+            end
+            @(negedge clk);
+            if (txd !== 1'b1) begin
+                $fatal(1, "UART TX stop bit=%b", txd);
+            end
         end
     endtask
 
     task automatic send_rx_byte(input logic [7:0] value);
         begin
-            // SIMU mode samples one serial bit per clock.  Present the start,
-            // eight LSB-first data bits, and the stop bit at successive edges.
             @(negedge clk);
-            Rx = 1'b0;
+            rxd = 1'b0;
             @(posedge clk);
-            for (int i = 0; i < 8; i = i + 1) begin
+            for (int i = 0; i < 8; i++) begin
                 @(negedge clk);
-                Rx = value[i];
+                rxd = value[i];
                 @(posedge clk);
             end
             @(negedge clk);
-            Rx = 1'b1;
+            rxd = 1'b1;
             @(posedge clk);
         end
     endtask
 
     data_t status;
     data_t received;
-    MEM_req_t request;
 
     initial begin
         req_valid = 1'b0;
@@ -134,76 +145,37 @@ module urt_tb;
         repeat (5) @(posedge clk);
         rst = 1'b0;
 
-        // Initially both status bits are low, and the gated UART output idles
-        // high even though the asynchronous transmitter is not resettable.
-        read_byte(2'd1, 4'b0010, 1'b0, 5'd1, status);
-        if (status !== '0 || Tx !== 1'b1) begin
-            $fatal(1, "unexpected UART reset status=%08x Tx=%b", status, Tx);
-        end
-        if (leds[5] !== 1'b1 || leds[4:0] !== '0) begin
-            $fatal(1, "UART byte 5 access LED mapping is incorrect: %b", leds[5:0]);
+        read_reg(UART_STAT_OFFS[5:0], 5'd1, status);
+        if (status[6] !== 1'b1 || status[5] !== 1'b1 || status[0] !== 1'b0 || txd !== 1'b1) begin
+            $fatal(1, "unexpected UART reset status=%08x txd=%b", status, txd);
         end
 
-        // +3, byte lane 3: enable serial output.  +5 must then report TX_READY.
-        request = byte_request(1'b1, 2'd0, 4'b1000, 8'h01, 1'b0, '0);
-        issue_request(request);
-        if (leds[3] !== 1'b1 || leds[0] !== 1'b0 || leds[1] !== 1'b0 ||
-            leds[2] !== 1'b0 || leds[4] !== 1'b0 || leds[5] !== 1'b1) begin
-            $fatal(1, "UART byte 3 access LED mapping is incorrect: %b", leds[5:0]);
-        end
-        if (leds[15] !== 1'b1) begin
-            $fatal(1, "LED15 did not reflect UART TX enable");
-        end
-        read_byte(2'd1, 4'b0010, 1'b0, 5'd2, status);
-        if (status !== 32'h0000_0020) begin
-            $fatal(1, "TX_READY missing after enable: %08x", status);
+        write_reg(UART_CTRL_OFFS[5:0], 8'h80);
+        write_reg(UART_DATA_OFFS[5:0], 8'h0e);
+        write_reg(UART_CTRL_OFFS[5:0], 8'h03);
+        write_reg(UART_DATA_OFFS[5:0], 8'ha5);
+        expect_tx_byte(8'ha5);
+
+        repeat (15) @(negedge clk);
+        read_reg(UART_STAT_OFFS[5:0], 5'd2, status);
+        if (status[5] !== 1'b1 || status[0] !== 1'b0) begin
+            $fatal(1, "UART TX did not return ready: %08x", status);
         end
 
-        // +0 launches a byte only after enable.  In SIMU it begins with a
-        // start bit on the following clock, then returns to TX_READY.
-        request = byte_request(1'b1, 2'd0, 4'b0001, 8'hA5, 1'b0, '0);
-        issue_request(request);
-        if (leds[0] !== 1'b1 || leds[7:6] !== 2'b01 || leds[13:8] !== 6'b101001) begin
-            $fatal(1, "UART data debug LEDs are incorrect: %b", leds[13:0]);
-        end
-        if (dpy0 !== 8'h92 || dpy1 !== 8'h88) begin
-            $fatal(1, "UART debug display=%02x%02x, expected 8892", dpy1, dpy0);
-        end
-        repeat (2) @(posedge clk);
-        if (Tx !== 1'b0) begin
-            $fatal(1, "UART did not emit the TX start bit");
-        end
-        repeat (12) @(posedge clk);
-        read_byte(2'd1, 4'b0010, 1'b0, 5'd3, status);
-        if (status !== 32'h0000_0020) begin
-            $fatal(1, "TX_READY did not recover: %08x", status);
-        end
-
-        // Receive a negative byte, verify status, then verify that the +0
-        // byte read captures the old byte and clears RX_READY in the same edge.
-        send_rx_byte(8'hA6);
-        read_byte(2'd1, 4'b0010, 1'b0, 5'd4, status);
-        if (status !== 32'h0000_0021) begin
+        send_rx_byte(8'ha6);
+        read_reg(UART_STAT_OFFS[5:0], 5'd3, status);
+        if (status[0] !== 1'b1) begin
             $fatal(1, "RX_READY missing after receive: %08x", status);
         end
-        read_byte(2'd0, 4'b0001, 1'b1, 5'd5, received);
-        if (received !== 32'hFFFF_FFA6) begin
+
+        read_reg(UART_DATA_OFFS[5:0], 5'd4, received);
+        if (received !== 32'hffff_ffa6) begin
             $fatal(1, "UART DATA read=%08x, expected ffffffa6", received);
         end
-        read_byte(2'd1, 4'b0010, 1'b0, 5'd6, status);
-        if (status !== 32'h0000_0020) begin
-            $fatal(1, "RX_READY was not cleared: %08x", status);
-        end
 
-        // Disable returns Tx to its idle state and makes TX_READY low.
-        request = byte_request(1'b1, 2'd0, 4'b1000, 8'h00, 1'b0, '0);
-        issue_request(request);
-        if (leds[15] !== 1'b0) begin
-            $fatal(1, "LED15 did not clear after UART TX disable");
-        end
-        read_byte(2'd1, 4'b0010, 1'b0, 5'd7, status);
-        if (status !== '0 || Tx !== 1'b1) begin
-            $fatal(1, "UART disable failed: status=%08x Tx=%b", status, Tx);
+        read_reg(UART_STAT_OFFS[5:0], 5'd5, status);
+        if (status[0] !== 1'b0) begin
+            $fatal(1, "RX_READY was not cleared: %08x", status);
         end
 
         $display("[SIM] UART register and serial-path test passed");
