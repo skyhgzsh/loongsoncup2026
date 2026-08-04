@@ -29,12 +29,12 @@ module urt_tb;
     URT dut (
         .clk,
         .rst,
-        .ISU_RAM_valid(req_valid),
-        .ISU_RAM_data (req_data),
-        .RAM_ISU_ready(req_ready),
-        .RAM_ISU_valid(rsp_valid),
-        .RAM_ISU_data (rsp_data),
-        .ISU_RAM_ready(rsp_ready),
+        .ISU_URT_valid(req_valid),
+        .ISU_URT_data (req_data),
+        .URT_ISU_ready(req_ready),
+        .URT_ISU_valid(rsp_valid),
+        .URT_ISU_data (rsp_data),
+        .ISU_URT_ready(rsp_ready),
 `ifdef SIMU
         .trace_isu_valid(trace_isu_valid),
         .trace_store_done(trace_store_done),

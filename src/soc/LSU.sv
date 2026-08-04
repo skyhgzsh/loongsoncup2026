@@ -193,12 +193,12 @@ module LSU (
     URT u_URT (
         .clk,
         .rst,
-          .ISU_RAM_valid   (urt_isu_req_valid),
-          .ISU_RAM_data    (urt_isu_req_data),
-          .RAM_ISU_ready   (urt_isu_req_ready),
-          .RAM_ISU_valid   (urt_isu_rsp_valid),
-          .RAM_ISU_data    (urt_isu_rsp_data),
-          .ISU_RAM_ready   (urt_isu_rsp_ready),
+          .ISU_URT_valid   (urt_isu_req_valid),
+          .ISU_URT_data    (urt_isu_req_data),
+          .URT_ISU_ready   (urt_isu_req_ready),
+          .URT_ISU_valid   (urt_isu_rsp_valid),
+          .URT_ISU_data    (urt_isu_rsp_data),
+          .ISU_URT_ready   (urt_isu_rsp_ready),
           .txd             (txd),
           .rxd             (rxd)
 `ifdef SIMU,
