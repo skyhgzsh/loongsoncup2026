@@ -31,12 +31,14 @@ small program uses only PC-relative branches and absolute ExtRAM addresses, so
 it is valid when loaded at the reset PC for this direct smoke test.
 
 Use `TRACE=1 make fib` to write `build/cpu.vcd`.
-Use `FREQ=333333000 make fib` to exercise the RAM latency selected for a
-333.333 MHz CPU configuration.
+Use `FREQ=200000000 make fib` to exercise the RAM latency selected for the
+200 MHz board configuration.
 
 `make uart` independently verifies the UART byte-address contract: control
 write at `+3`, status reads at `+5`, a gated TX start bit, RX data at `+0`,
-and same-edge RX_READY clearing after a read.
+and same-edge RX_READY clearing after a read.  The serial data path is
+implemented by `async.v` (`async_transmitter`/`async_receiver`); under
+`SIMU=1` each bit takes one simulation clock.
 
 ## STREAM copy test
 
@@ -70,10 +72,10 @@ not reported performance figures.
 For the target configuration, use for example:
 
 ```bash
-make stream FREQ=333333000 STREAM_CYCLES=40000000
-make mixed  FREQ=333333000
-make matrix FREQ=333333000
-make crypto FREQ=333333000
+make stream FREQ=200000000
+make mixed  FREQ=200000000
+make matrix FREQ=200000000
+make crypto FREQ=200000000
 ```
 
 ## Standard supervisor end-to-end tests
@@ -86,12 +88,12 @@ tokens, and compares the complete output image with the official generator's
 reference data.
 
 ```bash
-make supervisor-stream FREQ=333333000
-make supervisor-mixed  FREQ=333333000
-make supervisor-matrix FREQ=333333000
-make supervisor-crypto FREQ=333333000
+make supervisor-stream FREQ=200000000
+make supervisor-mixed  FREQ=200000000
+make supervisor-matrix FREQ=200000000
+make supervisor-crypto FREQ=200000000
 # or run the four cases in sequence
-make supervisor-all FREQ=333333000
+make supervisor-all FREQ=200000000
 ```
 
 The CPU currently reports no L1 cache through `CPUCFG`; consequently, the
@@ -127,8 +129,8 @@ emulator advances only after the current head is present.
 Example for Fibonacci:
 
 ```
-make -C sim FREQ=125000000 fib
-make -C sim FREQ=125000000 run \
+make -C sim FREQ=200000000 fib
+make -C sim FREQ=200000000 run \
   ARGS="+BSE_HEX=build/fib.mem +CYCLES=10000 +CHECK_FIB \
         +COMMIT_TRACE=build/fib.rtl.commit"
 make -C emu
@@ -149,8 +151,8 @@ ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UL`, `UB`, `UE`,
 and `UU`. The module letters mean IFU=`F`, ISU=`S`, ALU=`A`, MUL=`M`,
 LSU=`L`, BSE=`B`, EXT=`E`, URT=`U`, and WBU=`W`. Skid stages use
 `S + source + destination`: `SFS`, `SSA`, `SSM`, `SSL`, and `SWS`. The WBU-to-ISU
-skid is represented by `SWS`; there is no direct FU-to-WBU skid.
-buffer between an execution unit and WBU; those direct paths use the normal
+skid is represented by `SWS`; there is no direct FU-to-WBU skid buffer between
+an execution unit and WBU; those direct paths use the normal
 `RAW/RMW/RLW` register stages. MUL's cycle stages are `UM0/UM1/UM2`. Normal FU-to-WBU registers use
 `R + source + W`: `RAW`, `RMW`, and `RLW`; the
 WBU-to-ISU completion point uses `UW`. When `UW` and an `R*W` lane are visible
@@ -181,7 +183,7 @@ label so it cannot be mistaken for the RTL pipeline log.
 Generate matched supervisor-workload traces for all four tests:
 
 ```
-make -C sim konata-all FREQ=190000000
+make -C sim konata-all FREQ=200000000
 make -C emu konata-all
 ```
 

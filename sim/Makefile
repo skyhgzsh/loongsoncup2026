@@ -15,7 +15,7 @@ BUILD_DIR := build
 
 SIMU ?= 1
 TRACE ?= 0
-FREQ ?= 190000000
+FREQ ?= 200000000
 RAM_FREQ ?= 65000000
 
 # Verilator binaries bake macro values into generated C++.  Keep each macro

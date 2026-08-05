@@ -1,8 +1,5 @@
 --std 1800-2017
 --single-unit
 -I src/soc
--DSIMU
--DSIMULATION
--DFREQ=190000000
 --top thinpad_top
 -F src/soc/filelist.f

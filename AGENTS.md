@@ -73,6 +73,9 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 - `BSE.sv`、`EXT.sv`：分别实例化 BaseRAM/ExtRAM 控制器，不要把两者状态合并。
 - `async.v`：UART 异步收发器和波特率 tick；`SIMU` 下 bit tick 会加速为一个仿真
   时钟，只能验证寄存器/协议路径，不能替代真实 115200 波特率硬件测试。
+- `URT.sv`：16550 子集 UART 的寄存器与 LSU 握手封装，串行收发委托给
+  `async.v` 的 `async_transmitter`/`async_receiver`；写 `+3=0x03` 后才允许
+  发送，`+5` 提供 RX_READY/TX_READY/TX_EMPTY。
 - `SEG7_LUT.v`：数码管译码逻辑。板级 UART debug LED/数码管约束位于
   `run_vivado/constraints/`，完整额外引脚文件由板级环境提供。
 
@@ -148,12 +151,12 @@ python3 flow/check_timing.py <timing-summary.rpt>
 
 ## `sim/` Verilator 仿真子项目
 
-默认 `SIMU=1`、`FREQ=190000000`，SRAM 控制目标为 65 MHz。常用命令：
+默认 `SIMU=1`、`FREQ=200000000`，SRAM 控制目标为 67 MHz。常用命令：
 
 ```bash
 make -C sim lint
 make -C sim isa-decode-audit
-make -C sim fib FREQ=190000000
+make -C sim fib FREQ=200000000
 make -C sim run ARGS="+BSE_HEX=build/fib.mem +CYCLES=10000 +CHECK_FIB"
 make -C sim supervisor-stream
 make -C sim supervisor-mixed
@@ -176,7 +179,7 @@ commit 对照：
 生成四项 RTL Konata 日志（默认 230 MHz 仿真配置）：
 
 ```bash
-make -C sim konata-all FREQ=190000000
+make -C sim konata-all FREQ=200000000
 ```
 
 这会执行 `konata-stream`、`konata-mixed`、`konata-matrix`、`konata-crypto`，并生成
