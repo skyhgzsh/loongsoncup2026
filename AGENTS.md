@@ -71,9 +71,10 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 
 - `LSU.sv`：按地址域路由 BaseRAM、ExtRAM 和 UART，管理 response slot，并在
   `SIMU` 下暴露物理 RAM 写完成、UART 写接受和 UART 读响应观察信号。
-- `RAM.sv`：独立异步 SRAM 控制器。写请求在 SRAM 工作周期结束时产生 BSE/EXT
-  完成 commit；读数据在 response 到达 WBU 时完成体系结构提交。
-- `BSE.sv`、`EXT.sv`：分别实例化 BaseRAM/ExtRAM 控制器，不要把两者状态合并。
+- `BSE.sv`、`EXT.sv`：BaseRAM/ExtRAM 各自的异步 SRAM 控制器（内联实现，不再
+  共享 RAM 模块）。写请求在 SRAM 工作周期结束时产生完成 commit；读数据在
+  response 到达 WBU 时完成体系结构提交。两者的请求/响应状态机相互独立，
+  不要把状态合并。
 - `async.v`：UART 异步收发器和波特率 tick；`SIMU` 下 bit tick 会加速为一个仿真
   时钟，只能验证寄存器/协议路径，不能替代真实 115200 波特率硬件测试。
 - `URT.sv`：16550 子集 UART 的寄存器与 LSU 握手封装，串行收发委托给
