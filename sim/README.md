@@ -40,6 +40,13 @@ and same-edge RX_READY clearing after a read.  The serial data path is
 implemented by `async.v` (`async_transmitter`/`async_receiver`); under
 `SIMU=1` each bit takes one simulation clock.
 
+`make rbq` unit-tests the RBQ registered-output queue used on the ISU-to-LSU
+request stream: fill/full backpressure, ordered drain, the same-cycle
+push+pop corners (including count==1), and a randomized soak against a shadow
+queue.  The bench itself uses a non-power-of-two depth (3) to exercise the
+explicit wrap logic; the RBQ depth used by the CPU is set in
+`src/soc/CPU.sv`.
+
 ## STREAM copy test
 
 ```bash
@@ -150,9 +157,11 @@ buffer entry, the two internal MUL stages, SRAM/UART activity, and WBU. The
 ordinary unit stages use `U + module`: `UF`, `US`, `UA`, `UL`, `UB`, `UE`,
 and `UU`. The module letters mean IFU=`F`, ISU=`S`, ALU=`A`, MUL=`M`,
 LSU=`L`, BSE=`B`, EXT=`E`, URT=`U`, and WBU=`W`. Skid stages use
-`S + source + destination`: `SFS`, `SSA`, `SSM`, `SSL`, and `SWS`. The WBU-to-ISU
-skid is represented by `SWS`; there is no direct FU-to-WBU skid buffer between
-an execution unit and WBU; those direct paths use the normal
+`S + source + destination`: `SFS`, `SSA`, `SSM`, and `SWS`.  The ISU-to-LSU
+request stream is an RBQ whose waiting slots appear under one `QSL` stage
+(one lane per slot, up to 8 slots regardless of the configured depth).  The
+WBU-to-ISU skid is represented by `SWS`; there is no direct
+FU-to-WBU skid buffer between an execution unit and WBU; those direct paths use the normal
 `RAW/RMW/RLW` register stages. MUL's cycle stages are `UM0/UM1/UM2`. Normal FU-to-WBU registers use
 `R + source + W`: `RAW`, `RMW`, and `RLW`; the
 WBU-to-ISU completion point uses `UW`. When `UW` and an `R*W` lane are visible

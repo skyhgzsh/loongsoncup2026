@@ -137,8 +137,10 @@ module CPU (
     ISU_ALU_t isu_alu_skd_data;
     logic     isu_mul_skd_valid;
     ISU_MUL_t isu_mul_skd_data;
-    logic     isu_lsu_skd_valid;
-    ISU_LSU_t isu_lsu_skd_data;
+    logic     isu_lsu_rbq_valid  [0:2];
+    Commit_t  isu_lsu_rbq_commit [0:2];
+    logic     qsl_valid [0:7];
+    Commit_t  qsl_commit [0:7];
 
     logic    mul_s0_trace_valid;
     Commit_t mul_s0_trace_commit;
@@ -211,10 +213,12 @@ module CPU (
 `endif
     );
 
-    SKD #(.T(ISU_LSU_t)) u_skd_isu_lsu (
+    // Four-slot request RBQ with a registered output.  Requests are
+    // strictly ordered and cannot be flushed once issued; LSU consumes them
+    // in order and the single response slot keeps responses ordered too.
+    RBQ #(.T(ISU_LSU_t), .DEPTH(3)) u_skd_isu_lsu (
         .clk,
         .rst,
-        .flu      (1'b0),
         .in_valid (isu_lsu_raw_valid),
         .in_data  (isu_lsu_raw_data),
         .in_ready (isu_lsu_raw_ready),
@@ -222,8 +226,8 @@ module CPU (
         .out_data (ISU_LSU_data),
         .out_ready(LSU_ISU_ready)
 `ifdef SIMU
-        ,.trace_skd_valid(isu_lsu_skd_valid)
-        ,.trace_skd_data (isu_lsu_skd_data)
+        ,.trace_valid(isu_lsu_rbq_valid)
+        ,.trace_commit(isu_lsu_rbq_commit)
 `endif
     );
 
@@ -448,10 +452,10 @@ module CPU (
                             mul_s0_trace_commit};
         konata_lanes[8] = '{mul_s1_trace_valid, KonataMUL2,
                              mul_s1_trace_commit};
-        konata_lanes[9] = '{ISU_LSU_valid, KonataLSU,
-                             ISU_LSU_data.Commit};
-        konata_lanes[10] = '{isu_lsu_skd_valid, KonataSKD_ISU_LSU,
-                             isu_lsu_skd_data.Commit};
+        // LSU stage only on the accept handshake; while the request waits in
+        // the RBQ the QSL slot lanes below show it instead.
+        konata_lanes[9] = '{ISU_LSU_valid && LSU_ISU_ready, KonataLSU,
+                            ISU_LSU_data.Commit};
         konata_lanes[11] = '{trace_bse_valid, KonataBSE,
                              trace_bse_commit};
         konata_lanes[12] = '{trace_ext_valid, KonataEXT,
@@ -471,6 +475,14 @@ module CPU (
                              wbu_isu_skd_data.Commit};
         konata_lanes[18] = '{wbu_isu_valid, KonataWBU,
                              wbu_isu_data.Commit};
+
+        // QSL0..QSL7: one lane per RBQ slot, all under the same QSL stage.
+        // Lanes above the configured DEPTH stay invalid.
+        for (int i = 0; i < 8; i = i + 1) begin
+            qsl_valid[i]  = (i < 3) ? isu_lsu_rbq_valid[i]  : 1'b0;
+            qsl_commit[i] = (i < 3) ? isu_lsu_rbq_commit[i] : '0;
+            konata_lanes[19 + i] = '{qsl_valid[i], KonataQSL, qsl_commit[i]};
+        end
     end
 `endif
 

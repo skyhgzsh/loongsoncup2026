@@ -57,6 +57,9 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
   与 `JIRL` 的 `PC+4` 链接值统一走 ALU。
 - `SKD.sv`：两项 elastic buffer。`reg` 项在观察中属于它连接的下游流水级，额外
   的 skid 项以 `*_SKD` 阶段记录；flush 同时丢弃两项。
+- `RBQ.sv`：通用 valid/ready 寄存器直出队列（`out_data` 由寄存器预取队首，
+  输出路径无组合索引 MUX，支持任意深度，指针显式回绕）。当前实例化为 3 槽，
+  用于 ISU→LSU 访存请求流，按序排队、不可冲刷。
 - `ALU.sv`：加减、比较、逻辑和移位；同时承接 `FuBju` 的执行结果与 `JIRL`
   链接值，结果携带原 Commit 进入 WBU。仓库不再含独立 BJU 执行模块。
 - `MUL.sv`：乘法的 s0、s1 两个内部寄存器阶段以及 WBU 输出；Konata 分别记录
@@ -85,11 +88,13 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 `addr/len/wen/sign`、结果 `data` 和目的寄存器 `rd` 组成。所有流水寄存器都应携带
 同一 Commit，结果产生单元只更新 `data`，LSU 只更新访存字段。
 
-`sim/KonataTrace.sv` 在每个有效仿真时钟采样 CPU 暴露的 19 个 lane，生成 Kanata v4
+`sim/KonataTrace.sv` 在每个有效仿真时钟采样 CPU 暴露的 27 个 lane，生成 Kanata v4
 日志。普通单拍单元采用 `U + 模块字`：IFU=`F`、ISU=`S`、
 ALU=`A`、MUL=`M`、LSU=`L`、BSE=`B`、EXT=`E`、URT=`U`、WBU=`W`，
 对应 `UF/US/UA/UL/UB/UE/UU`，多拍乘法使用 `UM0/UM1/UM2`。skid 阶段采用
-`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SSL/SWS`；功能单元到 WBU
+`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SWS`；ISU→LSU 的
+`RBQ` 每个槽以 `QSL` 记录等待中的请求（至多 8 个槽 lane，阶段名统一）；
+功能单元到 WBU
 之间不再插入 skid buffer，直接记录 `RAW/RMW/RLW` register 阶段。
 FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即 `RAW/RMW/RLW`；
 WBU 到 ISU 的完成点使用 `UW`。如果同一拍同时观察到 `UW` 和对应的 `R*W`，

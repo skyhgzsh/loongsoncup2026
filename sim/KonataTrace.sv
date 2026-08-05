@@ -171,7 +171,7 @@ module KonataTrace (
             KonataMUL1:            stage_name = "UM1";
             KonataMUL2:            stage_name = "UM2";
             KonataREG_MUL_WBU:     stage_name = "RMW";
-            KonataSKD_ISU_LSU:     stage_name = "SSL";
+            KonataQSL:             stage_name = "QSL";
             KonataLSU:             stage_name = "UL";
             KonataBSE:             stage_name = "UB";
             KonataEXT:             stage_name = "UE";

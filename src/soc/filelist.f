@@ -9,6 +9,7 @@ MUL.sv
 WBU.sv
 async.v
 URT.sv
+RBQ.sv
 LSU.sv
 CPU.sv
 thinpad_top.v

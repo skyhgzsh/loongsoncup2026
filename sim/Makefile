@@ -52,6 +52,8 @@ RTL_SRCS := $(foreach f,$(shell sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$$/
 SIM_EXE := $(OBJ_DIR)/Vcpu_tb
 URT_EXE := $(URT_OBJ_DIR)/Vlsu_direct_tb
 SUP_EXE := $(SUP_OBJ_DIR)/Vsupervisor_tb
+RBQ_OBJ_DIR := $(BUILD_DIR)/rbq_obj_$(CONFIG_TAG)
+RBQ_EXE := $(RBQ_OBJ_DIR)/Vrbq_tb
 ISA_AUDIT_EXE := $(ISA_AUDIT_OBJ_DIR)/Visa_decode_audit
 
 FIB_BIN := ../asm/supervisor/kernel/build/fib.bin
@@ -143,6 +145,12 @@ $(SIM_EXE): $(TB_SRCS) $(RTL_SRCS)
 $(URT_EXE): tb_lsu_direct.sv $(RTL_SRCS)
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)
 	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) $(URT_VFLAGS) tb_lsu_direct.sv
+
+$(RBQ_EXE): tb_rbq.sv $(RTL_SRCS)
+	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)
+	env CCACHE_DIR=$(CCACHE_DIR) $(VERILATOR) --binary --timing --sv \
+		$(WARN_FLAGS) $(DEFINES) -I$(RTL_DIR) -f $(RTL_DIR)/filelist.f \
+		--top-module rbq_tb --Mdir $(RBQ_OBJ_DIR) tb_rbq.sv
 
 $(SUP_EXE): tb_supervisor.sv sram_model.sv KonataTrace.sv $(RTL_SRCS)
 	mkdir -p $(BUILD_DIR) $(CCACHE_DIR)
@@ -306,6 +314,9 @@ konata-all: konata-stream konata-mixed konata-matrix konata-crypto
 
 uart: $(URT_EXE)
 	$(URT_EXE)
+
+rbq: $(RBQ_EXE)
+	$(RBQ_EXE)
 
 clean:
 	rm -rf $(BUILD_DIR)

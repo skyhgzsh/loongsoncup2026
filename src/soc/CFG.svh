@@ -156,7 +156,7 @@ package CFG;
         KonataMUL1,
         KonataMUL2,
         KonataREG_MUL_WBU,
-        KonataSKD_ISU_LSU,
+        KonataQSL,
         KonataLSU,
         KonataBSE,
         KonataEXT,
@@ -172,7 +172,8 @@ package CFG;
         Commit_t      Commit;
     } KonataLane_t;
 
-    localparam int KONATA_LANE_COUNT = 19;
+    // 19 pipeline lanes + up to 8 RBQ slot lanes (QSL0..QSL7).
+    localparam int KONATA_LANE_COUNT = 27;
 `endif
 
 endpackage
