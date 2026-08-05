@@ -1,11 +1,23 @@
 `include "CFG.svh"
 `include "BUS.svh"
-`include "ISA.svh"
 
 import CFG::*;
 import BUS::*;
-import ISA::*;
 
+// 16550-compatible subset UART built on the async_transmitter / async_receiver
+// cores from async.v.  This module only owns the register map, the LSU
+// handshake and the byte-level buffering; the serial bit stream, baud-rate
+// generation and Rx oversampling live in async.v.
+//
+// Register map (+0 DATA, +1 DLH, +2 FCR, +3 LCR, +4 MCR, +5 STATUS):
+//   +0 write  : start a TX frame when DLAB=0 and the transmitter is armed;
+//               otherwise (DLAB=1) it is the DLL divisor write.
+//   +0 read   : return the last received byte (sign extended) and clear RX_READY.
+//   +3 write  : LCR.  Writing 0x03 arms the transmitter (tx_en) and clears
+//               DLAB; until that point txd stays idle high and DATA writes
+//               are ignored.  This keeps the supervisor divisor sequence
+//               (+3=0x80, +1=0x00, +0=0x0e, +3=0x03) from emitting frames.
+//   +5 read   : bit0 RX_READY, bit5 TX_READY, bit6 TX_EMPTY.
 module URT (
     input logic clk,
     input logic rst,
@@ -27,257 +39,253 @@ module URT (
     input  wire  rxd
 );
 
-`ifdef SIMULATION
-    localparam int BIT_CYCLES = 1;
-`else
-    localparam int BIT_CYCLES = (CLK_FREQ + UART_BAUD / 2) / UART_BAUD;
+    // One pipeline register on each serial direction: rxd is synchronized
+    // before sampling, txd is a registered output.
+    (* iob = "true" *)logic rxd_d;
+    (* iob = "true" *)logic txd_q;
+
+    // Registers
+    logic [7:0] lcr;
+    logic       dlab;
+    logic       tx_en;
+
+    // TX byte buffering: the monitor polls TX_READY before writing, so a
+    // single pending byte is enough.  The async core is started one cycle
+    // after the write is accepted so the start bit lines up with the
+    // testbench sample points.
+    logic       tx_pend_valid;
+    logic [7:0] tx_pend_data;
+    logic [7:0] tx_data;
+    logic       tx_start;
+    logic       tx_busy_d;
+
+    // RX byte capture: latch RxD_data on the ready edge and clear the async
+    // ready flag afterwards so the next byte produces a fresh edge.
+    logic       rx_dready_q;
+    logic [7:0] rx_data;
+    logic       rx_ready;
+
+    data_t status;
+
+    // Request/response slot.
+    logic        req_state;
+    logic        rsp_pend;
+    gpr_t        rsp_gr;
+    logic  [5:0] rsp_off;
+    data_t       rsp_data;
+`ifdef SIMU
+    Commit_t rsp_Commit;
 `endif
-    localparam int BAUD_CNT_W = (BIT_CYCLES <= 1) ? 1 : $clog2(BIT_CYCLES);
-    localparam int HALF_CYCLES = BIT_CYCLES / 2;
-    typedef logic [BAUD_CNT_W-1:0] baud_cnt_t;
+    logic       req_taken;
+    logic       req_is_write;
+    logic [5:0] req_off;
+    logic [7:0] req_wdata;
+    logic       tx_load;
+    logic       rx_clear;
 
-    typedef enum logic [1:0] {
-        rx_idle,
-        rx_start,
-        rx_data,
-        rx_stop
-    } rx_state_t;
+    logic       tx_serial;
+    logic       tx_busy;
+    logic       rx_dready;
+    logic [7:0] rx_byte;
 
-    logic  [5:0] reg_offs;
-    logic        is_store;
-    logic        is_byte;
-    logic        data_access;
-    logic        lcr_access;
-    logic        status_access;
-    logic  [7:0] write_byte;
-    logic        dlab_q;
-    data_t       read_data;
+    async_transmitter #(
+        .ClkFrequency(CLK_FREQ),
+        .Baud        (UART_BAUD)
+    ) u_tx (
+        .clk       (clk),
+        .TxD_start (tx_start),
+        .TxD_data  (tx_data),
+        .TxD       (tx_serial),
+        .TxD_busy  (tx_busy)
+    );
 
-    logic req_fire;
-    logic rsp_fire;
-    logic data_write;
-    logic data_read;
-    logic tx_ready;
+    async_receiver #(
+        .ClkFrequency(CLK_FREQ),
+        .Baud        (UART_BAUD)
+    ) u_rx (
+        .clk            (clk),
+        .RxD            (rxd_d),
+        .RxD_data_ready (rx_dready),
+        .RxD_clear      (rx_dready_q),
+        .RxD_data       (rx_byte)
+    );
 
-    logic rsp_valid_q;
-    WBU_t rsp_data_q;
+    assign req_is_write = ISU_URT_data.oplsu[2];
+    assign req_off      = ISU_URT_data.addr[5:0];
+    assign req_wdata    = ISU_URT_data.data[7:0];
 
-    logic            tx_pending_q;
-    logic            tx_active;
-    logic      [9:0] tx_frame_q;
-    logic      [3:0] tx_bits_left_q;
-    baud_cnt_t       tx_cnt_q;
+    assign URT_ISU_ready = !rst && !req_state;
+    assign req_taken     = ISU_URT_valid && URT_ISU_ready;
+    // One-cycle events sampled by the TX/RX capture logic so no register is
+    // driven from two always_ff blocks.
+    assign tx_load = req_taken && req_is_write &&
+                     req_off == UART_DATA_OFFS[5:0] && !dlab && tx_en;
+    assign rx_clear = req_taken && !req_is_write &&
+                      req_off == UART_DATA_OFFS[5:0];
 
-    rx_state_t       rx_state_q;
-    baud_cnt_t       rx_cnt_q;
-    logic      [2:0] rx_bit_q;
-    logic      [7:0] rx_shift_q;
-    logic      [7:0] rx_data_q;
-    logic            rx_ready_q;
-    logic            rx_clear;
-
-`ifndef SIMULATION
-    logic [1:0] rxd_sync_q;
-    wire        rx_pin = rxd_sync_q[1];
-`else
-    wire rx_pin = rxd;
-`endif
+    assign dlab = lcr[7];
+    assign txd  = txd_q;
 
     always_comb begin
-        reg_offs      = ISU_URT_data.addr[5:0];
-        is_store      = ISU_URT_data.oplsu[2];
-        is_byte       = !ISU_URT_data.oplsu[1];
-        data_access   = is_byte && reg_offs == UART_DATA_OFFS[5:0];
-        lcr_access    = is_byte && reg_offs == UART_CTRL_OFFS[5:0];
-        status_access = is_byte && reg_offs == UART_STAT_OFFS[5:0];
-        write_byte    = ISU_URT_data.data[7:0];
-        data_write    = is_store && data_access && !dlab_q;
-        data_read     = !is_store && data_access && !dlab_q;
-        tx_active     = tx_bits_left_q != '0;
-        tx_ready      = !(tx_active || tx_pending_q);
-
-        read_data = '0;
-        if (data_read) begin
-            read_data = {{24{rx_data_q[7]}}, rx_data_q};
-        end
-        else if (!is_store && status_access) begin
-            read_data[0] = rx_ready_q;
-            read_data[5] = tx_ready;
-            read_data[6] = tx_ready;
-        end
-        else if (!is_store && lcr_access) begin
-            read_data = {24'b0, dlab_q, 7'b0};
-        end
-
-        URT_ISU_ready = !rst && (!rsp_valid_q || ISU_URT_ready) && !(ISU_URT_valid && data_write && !tx_ready);
-        req_fire      = ISU_URT_valid && URT_ISU_ready;
-        rsp_fire      = !rst && rsp_valid_q && ISU_URT_ready;
-        rx_clear      = rst || (req_fire && data_read);
-
-        URT_ISU_valid = !rst && rsp_valid_q;
-        URT_ISU_data  = rsp_data_q;
-
-`ifdef SIMU
-        trace_store_done = !rst && req_fire && is_store;
-        trace_isu_valid  = !rst && (URT_ISU_valid || trace_store_done);
-        trace_commit     = '0;
-        if (trace_store_done) begin
-            trace_commit = ISU_URT_data.Commit;
-        end
-        else if (URT_ISU_valid) begin
-            trace_commit = URT_ISU_data.Commit;
-        end
-`endif
+        status = '0;
+        status[0] = rx_ready;
+        status[5] = !tx_busy && !tx_pend_valid;
+        status[6] = 1'b1;
     end
+
+    //------------------------------------------------------------------------
+    // Serial pipeline registers and async cores
+    //------------------------------------------------------------------------
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            dlab_q      <= 1'b0;
-            rsp_valid_q <= 1'b0;
-            rsp_data_q  <= '0;
+            txd_q <= 1'b1;
+            rxd_d <= 1'b1;
         end
         else begin
-            if (rsp_fire) begin
-                rsp_valid_q <= 1'b0;
+            txd_q <= tx_serial;
+            rxd_d <= rxd;
+        end
+    end
+
+    //------------------------------------------------------------------------
+    // TX pending/start
+    //------------------------------------------------------------------------
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            tx_pend_valid <= 1'b0;
+            tx_pend_data  <= '0;
+            tx_data       <= '0;
+            tx_start      <= 1'b0;
+            tx_busy_d     <= 1'b0;
+        end
+        else begin
+            tx_busy_d <= tx_busy;
+
+            // Accept a DATA write into the pending register.
+            if (tx_load) begin
+                tx_pend_valid <= 1'b1;
+                tx_pend_data  <= req_wdata;
             end
 
-            if (req_fire) begin
-                if (is_store) begin
-                    if (lcr_access) begin
-                        dlab_q <= write_byte[7];
-                    end
-                end
-                else begin
-                    rsp_valid_q     <= 1'b1;
-                    rsp_data_q      <= '0;
-                    rsp_data_q.data <= read_data;
-                    rsp_data_q.gr   <= ISU_URT_data.gr;
-`ifdef SIMU
-                    rsp_data_q.Commit      <= ISU_URT_data.Commit;
-                    rsp_data_q.Commit.data <= read_data;
-`endif
-                end
+            // Start one cycle later when the transmitter is free.
+            if (tx_pend_valid && !tx_busy && !tx_start) begin
+                tx_data       <= tx_pend_data;
+                tx_start      <= 1'b1;
+                tx_pend_valid <= 1'b0;
+            end
+            else if (tx_start) begin
+                tx_start <= 1'b0;
             end
         end
     end
 
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            tx_pending_q   <= 1'b0;
-            tx_frame_q     <= 10'b11_1111_1111;
-            tx_bits_left_q <= '0;
-            tx_cnt_q       <= '0;
-            txd            <= 1'b1;
-        end
-        else if (!tx_active && tx_pending_q) begin
-            tx_pending_q   <= 1'b0;
-            tx_bits_left_q <= 4'd10;
-            tx_cnt_q       <= '0;
-            txd            <= tx_frame_q[0];
-        end
-        else if (!tx_active) begin
-            tx_cnt_q <= '0;
-            txd      <= 1'b1;
-            if (req_fire && data_write) begin
-                tx_pending_q <= 1'b1;
-                tx_frame_q   <= {1'b1, write_byte, 1'b0};
-            end
-        end
-        else if (tx_cnt_q != baud_cnt_t'(BIT_CYCLES - 1)) begin
-            tx_cnt_q <= tx_cnt_q + 1'b1;
-        end
-        else begin
-            tx_cnt_q <= '0;
-            if (tx_bits_left_q == 4'd1) begin
-                tx_bits_left_q <= '0;
-                txd            <= 1'b1;
-            end
-            else begin
-                txd            <= tx_frame_q[1];
-                tx_frame_q     <= {1'b1, tx_frame_q[9:1]};
-                tx_bits_left_q <= tx_bits_left_q - 1'b1;
-            end
-        end
-    end
+    //------------------------------------------------------------------------
+    // RX capture
+    //------------------------------------------------------------------------
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            rx_state_q <= rx_idle;
-            rx_cnt_q   <= '0;
-            rx_bit_q   <= '0;
-            rx_shift_q <= '0;
-            rx_data_q  <= '0;
-            rx_ready_q <= 1'b0;
-`ifndef SIMULATION
-            rxd_sync_q <= 2'b11;
-`endif
+            rx_dready_q <= 1'b0;
+            rx_data     <= '0;
+            rx_ready    <= 1'b0;
         end
         else begin
-`ifndef SIMULATION
-            rxd_sync_q <= {rxd_sync_q[0], rxd};
-`endif
+            rx_dready_q <= rx_dready;
+
+            if (rx_dready && !rx_dready_q) begin
+                rx_data  <= rx_byte;
+                rx_ready <= 1'b1;
+            end
 
             if (rx_clear) begin
-                rx_ready_q <= 1'b0;
+                rx_ready <= 1'b0;
             end
-
-            unique case (rx_state_q)
-                rx_idle: begin
-                    rx_cnt_q <= '0;
-                    if (!rx_pin) begin
-                        rx_bit_q <= '0;
-                        if (HALF_CYCLES == 0) begin
-                            rx_state_q <= rx_data;
-                        end
-                        else begin
-                            rx_state_q <= rx_start;
-                            rx_cnt_q   <= baud_cnt_t'(HALF_CYCLES - 1);
-                        end
-                    end
-                end
-                rx_start: begin
-                    if (rx_cnt_q != '0) begin
-                        rx_cnt_q <= rx_cnt_q - 1'b1;
-                    end
-                    else if (!rx_pin) begin
-                        rx_state_q <= rx_data;
-                        rx_cnt_q   <= baud_cnt_t'(BIT_CYCLES - 1);
-                    end
-                    else begin
-                        rx_state_q <= rx_idle;
-                    end
-                end
-                rx_data: begin
-                    if (rx_cnt_q != '0) begin
-                        rx_cnt_q <= rx_cnt_q - 1'b1;
-                    end
-                    else begin
-                        rx_shift_q <= {rx_pin, rx_shift_q[7:1]};
-                        rx_cnt_q   <= baud_cnt_t'(BIT_CYCLES - 1);
-                        if (rx_bit_q == 3'd7) begin
-                            rx_state_q <= rx_stop;
-                        end
-                        else begin
-                            rx_bit_q <= rx_bit_q + 1'b1;
-                        end
-                    end
-                end
-                rx_stop: begin
-                    if (rx_cnt_q != '0) begin
-                        rx_cnt_q <= rx_cnt_q - 1'b1;
-                    end
-                    else begin
-                        rx_state_q <= rx_idle;
-                        if (rx_pin) begin
-                            rx_data_q <= rx_shift_q;
-                            if (!rx_clear) begin
-                                rx_ready_q <= 1'b1;
-                            end
-                        end
-                    end
-                end
-            endcase
         end
     end
+
+    //------------------------------------------------------------------------
+    // Register access and LSU handshake
+    //------------------------------------------------------------------------
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            lcr       <= '0;
+            tx_en     <= 1'b0;
+            req_state <= 1'b0;
+            rsp_pend  <= 1'b0;
+            rsp_gr    <= '0;
+            rsp_off   <= '0;
+            rsp_data  <= '0;
+`ifdef SIMU
+            rsp_Commit <= '0;
+`endif
+        end
+        else begin
+            if (req_taken) begin
+                if (req_is_write) begin
+                    // LCR: 0x80 sets DLAB; 0x03 clears DLAB and arms TX.
+                    if (req_off == UART_CTRL_OFFS[5:0]) begin
+                        lcr <= req_wdata;
+                        if (req_wdata == 8'h03) begin
+                            tx_en <= 1'b1;
+                        end
+                    end
+                    // DATA writes are forwarded via the tx_load pulse; the
+                    // TX pending logic owns the byte buffers.
+                end
+                else begin
+                    // Response becomes valid one cycle later so a RX_READY
+                    // set by the async receiver on the same edge as the
+                    // STATUS request is already visible in the status word.
+                    rsp_pend  <= 1'b1;
+                    rsp_gr    <= ISU_URT_data.gr;
+                    rsp_off   <= req_off;
+                    if (req_off == UART_DATA_OFFS[5:0]) begin
+                        rsp_data <= {{24{rx_data[7]}}, rx_data};
+                    end
+                    else begin
+                        rsp_data <= '0;
+                    end
+`ifdef SIMU
+                    rsp_Commit <= ISU_URT_data.Commit;
+`endif
+                end
+            end
+            else if (rsp_pend) begin
+                rsp_pend  <= 1'b0;
+                req_state <= 1'b1;
+            end
+            else if (req_state && ISU_URT_ready) begin
+                req_state <= 1'b0;
+            end
+        end
+    end
+
+    assign URT_ISU_valid = req_state;
+    assign URT_ISU_data.gr   = rsp_gr;
+    // STATUS is output live during the response cycle so a RX_READY set in
+    // the same cycle as the request is accepted is not lost; DATA and other
+    // registers use the value captured when the request was accepted.
+    assign URT_ISU_data.data = (rsp_off == UART_STAT_OFFS[5:0]) ? status : rsp_data;
+`ifdef SIMU
+    assign URT_ISU_data.Commit = rsp_Commit;
+
+    always_comb begin
+        trace_isu_valid  = !rst && req_taken;
+        trace_store_done = !rst && req_taken && req_is_write;
+        trace_commit     = ISU_URT_data.Commit;
+    end
+`endif
+
+`ifdef SIMU
+    // The async cores have no reset port; make sure the serial pipeline
+    // registers start high so no spurious start bit is seen at time zero.
+    initial begin
+        rxd_d = 1'b1;
+        txd_q = 1'b1;
+    end
+`endif
 
 endmodule

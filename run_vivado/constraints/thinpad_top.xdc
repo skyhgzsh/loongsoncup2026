@@ -160,3 +160,58 @@ set_property SLEW FAST [get_ports -quiet {
     ext_ram_we_n
     ext_ram_data[*]
 }]
+
+
+# Board I/O datapath budgets relative to the 200 MHz SoC clock.
+# clk_50M is the reference clock input and is intentionally excluded here.
+set soc_clk [get_clocks -quiet clk_out1_clk_boost]
+
+# input -> register: 1.64 ns
+set pure_input_budget 1.64
+set io_input_budget   1.64
+
+# control register -> output: 3.36 ns
+set pure_output_budget 3.36
+
+# register -> IOBUF data output (I): 3.36 ns
+set io_data_output_budget 3.36
+
+# req_we_n -> IOBUF tristate enable (T): 5.36 ns
+set io_tristate_output_budget 5.36
+
+set pure_output_ports [get_ports -quiet {
+    txd
+    base_ram_addr[*]
+    base_ram_be_n[*]
+    base_ram_ce_n
+    base_ram_oe_n
+    base_ram_we_n
+    ext_ram_addr[*]
+    ext_ram_be_n[*]
+    ext_ram_ce_n
+    ext_ram_oe_n
+    ext_ram_we_n
+}]
+
+set io_ports [get_ports -quiet {
+    base_ram_data[*]
+    ext_ram_data[*]
+}]
+
+set io_iobufs [get_cells -quiet -hier -filter {REF_NAME == IOBUF}]
+set io_data_pins [get_pins -quiet -of_objects $io_iobufs -filter {REF_PIN_NAME == I}]
+set io_tristate_pins [get_pins -quiet -of_objects $io_iobufs -filter {REF_PIN_NAME == T}]
+
+set pure_input_ports [get_ports -quiet {
+    reset_btn
+    rxd
+}]
+
+# set_max_delay $pure_output_budget -datapath_only -from $soc_clk -to $pure_output_ports
+# set_max_delay $io_data_output_budget -datapath_only \
+    -from $soc_clk -through $io_data_pins -to $io_ports
+# set_max_delay $io_tristate_output_budget -datapath_only \
+    -from $soc_clk -through $io_tristate_pins -to $io_ports
+
+# set_max_delay $io_input_budget -datapath_only -from $io_ports -to $soc_clk
+# set_max_delay $pure_input_budget -datapath_only -from $pure_input_ports -to $soc_clk

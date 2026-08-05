@@ -12,12 +12,12 @@ module RAM (
     input logic clk,
     input logic rst,
 
-    inout  wire [31:0] base_ram_data,
-    output wire [19:0] base_ram_addr,
-    output wire [ 3:0] base_ram_be_n,
-    output wire        base_ram_ce_n,
-    output wire        base_ram_oe_n,
-    output wire        base_ram_we_n,
+    inout  wire [31:0] ram_data,
+    output wire [19:0] ram_addr,
+    output wire [ 3:0] ram_be_n,
+    output wire        ram_ce_n,
+    output wire        ram_oe_n,
+    output wire        ram_we_n,
 
     input  logic     IFU_RAM_valid,
     input  IFU_LSU_t IFU_RAM_data,
@@ -40,169 +40,257 @@ module RAM (
     input  logic     ISU_RAM_ready
 );
 
-    typedef enum logic [1:0] {
-        state_idle = 2'b00,
-        state_work = 2'b01,
-        state_send = 2'b10
-    } state_t;
-
     localparam int RAM_CYC = (CLK_FREQ + RAM_FREQ - 1) / RAM_FREQ;
     localparam int CYC_W = (RAM_CYC <= 1) ? 1 : $clog2(RAM_CYC);
     typedef logic [CYC_W-1:0] cyc_t;
 
-    state_t    reg_state;
-    state_t    tmp_state;
-    cyc_t      cyc;
+    logic req_state;
+    logic tmp_state;
+    cyc_t req_cyc;
+
+    (* iob = "true" *)
     addr_sub_t req_addr;
+//    (* iob = "true" *)
     data_t     req_wdata;
-    strb_t     req_be_n;
+    (* iob = "true" *)
     data_t     rsp_rdata;
-    logic      req_write;
-    logic      req_isu;
-    logic      req_sign;
-    gpr_t      req_gr;
+    (* iob = "true" *)
+    logic      req_ce_n;
+    (* iob = "true" *)
+    logic      req_oe_n;
+    (* iob = "true" *)
+    logic      req_we_n;
+//    (* iob = "true" *)
+    strb_t     req_be_n;
+
+    assign ram_addr = req_addr;
+    assign ram_data = req_we_n ? 'z : req_wdata;
+    assign ram_be_n = req_be_n;
+    assign ram_ce_n = req_ce_n;
+    assign ram_oe_n = req_oe_n;
+    assign ram_we_n = req_we_n;
+
+    logic         req_src;
+    OpLsu_t       req_oplsu;
+    logic   [1:0] req_shift;
+    gpr_t         req_gr;
+    logic         req_end;
 
 `ifdef SIMU
     Commit_t req_Commit;
 `endif
 
-    logic req_fire;
-    logic req_done;
-    logic rsp_ready;
-    data_t rsp_data;
-    logic ram_active;
-    logic ram_write;
-    logic ram_read;
+    logic            ing_RAM_valid;
+    OpLsu_t          ing_RAM_oplsu;
+    addr_sub_t       ing_RAM_addr;
+    data_t           ing_RAM_data;
+    logic            ing_RAM_src;
+    logic      [1:0] ing_RAM_shift;
+    gpr_t            ing_RAM_gr;
+
+    logic RAM_ing_ready;
+    logic ing_RAM_shake;
+
+    logic req_rsp_valid;
+    logic rsp_req_ready;
+    logic req_rsp_shake;
+
+`ifdef SIMU
+    data_t req_tdata;
+    data_t req_odata;
+`endif
 
     always_comb begin
-        rsp_ready = req_isu ? ISU_RAM_ready : IFU_RAM_ready;
+        ing_RAM_valid = IFU_RAM_valid || ISU_RAM_valid;
+        ing_RAM_oplsu = IFU_RAM_valid ? LsuLdW : ISU_RAM_data.oplsu;
+        ing_RAM_addr = IFU_RAM_valid ? IFU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
+            ISU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
+        ing_RAM_data = ISU_RAM_data.data;
+        ing_RAM_src = !IFU_RAM_valid;
+        ing_RAM_shift = IFU_RAM_valid ? 0 : ISU_RAM_data.addr[1:0];
+        ing_RAM_gr = ISU_RAM_data.gr;
 
-        tmp_state = reg_state;
-        if (reg_state == state_work && req_write && req_done)
-            tmp_state = state_idle;
-        if (reg_state == state_send && rsp_ready)
-            tmp_state = state_idle;
+        req_rsp_valid = req_state && req_cyc >= cyc_t'(RAM_CYC - 1) && !req_oplsu[2];
+        req_rsp_shake = req_rsp_valid && rsp_req_ready;
+        req_end       = req_state && req_cyc >= cyc_t'(RAM_CYC - 1) && (req_oplsu[2] || req_rsp_shake);
 
-        // IFU wins when both request streams target this RAM.  The losing
-        // stream sees ready low and therefore retains its transaction.
-        RAM_IFU_ready = !rst && tmp_state == state_idle;
-        RAM_ISU_ready = !rst && tmp_state == state_idle && !IFU_RAM_valid;
+        tmp_state = req_state && !req_end;
 
-        req_fire = (IFU_RAM_valid && RAM_IFU_ready) || (ISU_RAM_valid && RAM_ISU_ready);
+        RAM_ing_ready = !rst && !tmp_state;
+        ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;
 
-        req_sign = 1'b1;
-        ram_active = !rst && reg_state == state_work;
-        ram_write  = ram_active && req_write;
-        ram_read   = ram_active && !req_write;
+        RAM_IFU_ready = RAM_ing_ready;
+        RAM_ISU_ready = RAM_ing_ready && !IFU_RAM_valid;
 
-        RAM_IFU_valid = !rst && reg_state == state_send && !req_isu;
-        RAM_ISU_valid = !rst && reg_state == state_send && req_isu;
-
-        unique0 case (req_be_n)
-            4'b1110: rsp_data = req_sign ? {{24{rsp_rdata[7]}}, rsp_rdata[7:0]} : {24'b0, rsp_rdata[7:0]};
-            4'b1101: rsp_data = req_sign ? {{24{rsp_rdata[15]}}, rsp_rdata[15:8]} : {24'b0, rsp_rdata[15:8]};
-            4'b1011: rsp_data = req_sign ? {{24{rsp_rdata[23]}}, rsp_rdata[23:16]} : {24'b0, rsp_rdata[23:16]};
-            4'b0111: rsp_data = req_sign ? {{24{rsp_rdata[31]}}, rsp_rdata[31:24]} : {24'b0, rsp_rdata[31:24]};
-            default: rsp_data = rsp_rdata;
+`ifdef SIMU
+        req_tdata = ram_data >> {req_shift, 3'b0};
+        unique0 case (req_oplsu[1:0])
+            2'b00:   req_odata = {{24{req_tdata[7]}}, req_tdata[7:0]};
+            2'b10:   req_odata = req_tdata;
+            default: req_odata = 'x;
         endcase
 
-        RAM_IFU_data.data = rsp_rdata;
-
-        RAM_ISU_data.data = rsp_data;
-        RAM_ISU_data.gr   = req_gr;
-`ifdef SIMU
-        RAM_IFU_data.Commit      = req_Commit;
-        RAM_IFU_data.Commit.data = rsp_rdata;
-        RAM_ISU_data.Commit      = req_Commit;
-        RAM_ISU_data.Commit.data = rsp_data;
-
-        trace_isu_valid  = !rst && req_isu && reg_state != state_idle;
-        trace_store_done = !rst && req_isu && req_write && req_done;
+        trace_isu_valid  = !rst && req_src && req_state;
+        trace_store_done = !rst && req_src && req_oplsu[2] && req_end;
         trace_commit     = req_Commit;
-        if (!req_write && reg_state == state_send) begin
-            trace_commit.data = rsp_data;
+        if (!req_oplsu[2] && req_state && req_cyc >= cyc_t'(RAM_CYC - 1)) begin
+            trace_commit.data = req_odata;
         end
 `endif
     end
 
-    assign base_ram_addr = req_addr;
-    assign base_ram_be_n = req_be_n;
-    assign base_ram_ce_n = !ram_active;
-    assign base_ram_oe_n = !ram_read;
-    assign base_ram_we_n = !ram_write;
-    assign base_ram_data = ram_write ? req_wdata : 'z;
-
-    always_comb begin
-        // A write has no response.  A read captures the bus value and holds
-        // it in state_send until the selected consumer accepts it.
-        req_done = reg_state == state_work && cyc == cyc_t'(RAM_CYC - 1);
-    end
-
     always_ff @(posedge clk) begin
         if (rst) begin
-            reg_state <= state_idle;
-            cyc       <= '0;
+            req_state <= 1'b0;
+            req_cyc   <= '0;
             req_addr  <= '0;
             req_wdata <= '0;
+            req_ce_n  <= 1'b1;
+            req_oe_n  <= 1'b1;
+            req_we_n  <= 1'b1;
             req_be_n  <= 4'b1111;
-            rsp_rdata <= '0;
-            req_write <= 1'b0;
-            req_isu   <= 1'b0;
+            req_src   <= 1'b0;
+            req_oplsu <= LsuLdW;
+            req_shift <= '0;
             req_gr    <= '0;
 `ifdef SIMU
             req_Commit <= '0;
 `endif
         end
         else begin
-            reg_state <= tmp_state;
-
             unique case (tmp_state)
-                state_idle: begin
-                    if (req_fire) begin
-                        reg_state <= state_work;
-                        cyc       <= '0;
-
-                        if (IFU_RAM_valid) begin
-                            req_addr  <= IFU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-                            req_wdata <= '0;
-                            req_be_n  <= 4'b0000;
-                            req_write <= 1'b0;
-                            req_isu   <= 1'b0;
-                            req_gr    <= '0;
+                0: begin  // idle
+                    if (ing_RAM_shake) begin
+                        req_state <= 1;
+                        req_cyc   <= '0;
+                        req_ce_n  <= 0;
+                        req_addr  <= ing_RAM_addr;
+                        req_wdata <= ing_RAM_data << {ing_RAM_shift, 3'b0};
+                        req_oe_n  <= ing_RAM_oplsu[2];
+                        req_we_n  <= !ing_RAM_oplsu[2];
+                        req_be_n  <= ing_RAM_oplsu[1] ? 4'b0000 : ~(4'b0001 << ing_RAM_shift);
+                        req_src   <= ing_RAM_src;
+                        req_oplsu <= ing_RAM_oplsu;
+                        req_shift <= ing_RAM_shift;
+                        req_gr    <= ing_RAM_gr;
 `ifdef SIMU
-                            req_Commit <= IFU_RAM_data.Commit;
+                        req_Commit <= IFU_RAM_valid ? IFU_RAM_data.Commit : ISU_RAM_data.Commit;
 `endif
-                        end
-                        else begin
-                            req_addr  <= ISU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-                            req_write <= ISU_RAM_data.oplsu[2];
-                            req_isu   <= 1'b1;
-                            req_gr    <= ISU_RAM_data.gr;
-                            req_wdata  <= ISU_RAM_data.data << {ISU_RAM_data.addr[ADDR_L-1:0], 3'b0};
-                            req_be_n   <= ISU_RAM_data.oplsu[1] ? 4'b0000 :
-                                ~(4'b0001 << ISU_RAM_data.addr[ADDR_L-1:0]);
-`ifdef SIMU
-                            req_Commit <= ISU_RAM_data.Commit;
-`endif
-                        end
-                    end
-                end
-
-                state_work: begin
-                    if (req_done && !req_write) begin
-                        rsp_rdata <= base_ram_data;
-                        reg_state <= state_send;
                     end
                     else begin
-                        cyc <= cyc + 1'b1;
+                        req_state <= 0;
+                        req_ce_n  <= 1;
                     end
                 end
-
-                state_send: begin
-                    // Hold the response until the selected consumer is ready.
+                1: begin  // work
+                    if (req_cyc < cyc_t'(RAM_CYC - 1)) begin
+                        req_cyc <= req_cyc + 1;
+                    end
                 end
             endcase
         end
     end
+
+    logic         rsp_state;
+    logic   [1:0] rsp_shift;
+    OpLsu_t       rsp_oplsu;
+    data_t        rsp_tdata;
+    data_t        rsp_odata;
+    gpr_t         rsp_gr;
+    logic         rsp_src;
+`ifdef SIMU
+    Commit_t rsp_Commit;
+`endif
+
+    logic RAM_out_valid;
+    logic out_RAM_ready;
+    logic out_RAM_shake;
+
+`ifdef SIMU
+    initial begin
+        req_state  = 1'b0;
+        req_cyc    = '0;
+        req_addr   = '0;
+        req_wdata  = '0;
+        req_ce_n   = 1'b1;
+        req_oe_n   = 1'b1;
+        req_we_n   = 1'b1;
+        req_be_n   = 4'b1111;
+        req_src    = 1'b0;
+        req_oplsu  = LsuLdW;
+        req_shift  = '0;
+        req_gr     = '0;
+        req_Commit = '0;
+
+        rsp_state  = 1'b0;
+        rsp_shift  = '0;
+        rsp_oplsu  = LsuLdW;
+        rsp_rdata  = '0;
+        rsp_gr     = '0;
+        rsp_src    = 1'b0;
+        rsp_Commit = '0;
+    end
+`endif
+
+    always_comb begin
+        RAM_out_valid     = !rst && rsp_state;
+        RAM_IFU_valid     = RAM_out_valid && !rsp_src;
+        RAM_IFU_data.data = rsp_rdata;
+`ifdef SIMU
+        RAM_IFU_data.Commit = rsp_Commit;
+`endif
+
+        RAM_ISU_valid   = RAM_out_valid && rsp_src;
+        RAM_ISU_data.gr = rsp_gr;
+        rsp_tdata       = rsp_rdata >> {rsp_shift, 3'b0};
+        unique0 case (rsp_oplsu[1:0])
+            2'b00:   rsp_odata = {{24{rsp_tdata[7]}}, rsp_tdata[7:0]};
+            2'b10:   rsp_odata = rsp_tdata;
+            default: rsp_odata = 'x;
+        endcase
+        RAM_ISU_data.data = rsp_odata;
+`ifdef SIMU
+        RAM_ISU_data.Commit = rsp_Commit;
+`endif
+
+        rsp_req_ready = !rsp_state;
+
+        out_RAM_ready = rsp_src ? ISU_RAM_ready : IFU_RAM_ready;
+        out_RAM_shake = RAM_out_valid && out_RAM_ready;
+    end
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            rsp_state <= 0;
+            rsp_shift <= '0;
+            rsp_oplsu <= LsuLdW;
+            rsp_rdata <= '0;
+            rsp_gr    <= '0;
+            rsp_src   <= 1'b0;
+        end
+        else if (out_RAM_shake) begin
+            rsp_state <= 0;
+        end
+        else if (req_rsp_shake) begin
+            rsp_state <= 1;
+            rsp_shift <= req_shift;
+            rsp_oplsu <= req_oplsu;
+            rsp_rdata <= ram_data;
+            rsp_gr    <= req_gr;
+            rsp_src   <= req_src;
+        end
+    end
+
+`ifdef SIMU
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            rsp_Commit <= '0;
+        end
+        else if (req_rsp_shake) begin
+            rsp_Commit      <= req_Commit;
+            rsp_Commit.data <= req_odata;
+        end
+    end
+`endif
 
 endmodule

@@ -13,6 +13,8 @@ package BUS;
     //==========================================================================
 
     typedef struct packed {
+        logic    flush_jrl;
+        logic    flush_bne;
         PC_t     PCsrc;
         PC_t     PCadd;
 `ifdef SIMU

@@ -163,7 +163,7 @@ module CPU (
     SKD #(.T(IFU_ISU_t)) u_skd_ifu_isu (
         .clk,
         .rst,
-        .flu      (bju_ifu_valid),
+        .flu      (bju_ifu_valid && (bju_ifu_data.flush_bne || bju_ifu_data.flush_jrl)),
         .in_valid (ifu_isu_core_valid),
         .in_data  (ifu_isu_core_data),
         .in_ready (ifu_isu_core_ready),
@@ -419,7 +419,10 @@ module CPU (
         commit_valid_wbu = wbu_isu_valid;
         commit_wbu       = wbu_isu_data.Commit;
 
-        konata_flush_valid = bju_ifu_valid;
+        // BJU_IFU_valid now pulses for every branch/jump dispatch; only a
+        // taken branch or JIRL actually redirects the fetch stream.
+        konata_flush_valid = bju_ifu_valid &&
+                             (bju_ifu_data.flush_bne || bju_ifu_data.flush_jrl);
         konata_flush_cntr  = bju_ifu_data.Commit.cntr;
 
         for (int i = 0; i < KONATA_LANE_COUNT; i = i + 1) begin
