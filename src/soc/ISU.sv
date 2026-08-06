@@ -166,7 +166,12 @@ module ISU (
             (Fu == FuMul && MUL_ISU_ready);
         src_ready = !rst && reg_state == WORKING && IFU_ISU_valid;
 
-        out_shake = src_ready && GR_ok && Fu_ready;
+        // ALU may issue while rs1/rs2 are still in flight; the ALU resolves
+        // those operands through its internal WBU bypass.  BJU must keep the
+        // full GR_ok because its taken/not-taken decision is made in ISU
+        // from Rsrc1/Rsrc2.  MUL/LSU also keep GR_ok.
+        out_shake = src_ready && Fu_ready &&
+                    ((Fu == FuAlu) ? GR_rd_ready : GR_ok);
 
         ISU_GPR_state_wen   = reg_state == INITIAL ? 1 : out_shake && rd != 0;
         ISU_GPR_state_waddr = reg_state == INITIAL ? init_counter : rd;
@@ -176,16 +181,25 @@ module ISU (
         WBU_GPR_state_waddr = reg_state == INITIAL ? init_counter : WBU_rd;
         WBU_GPR_state_wdata = reg_state == INITIAL ? 0 : ~WBU_GPR_state[WBU_GPR_state_waddr];
 
-        ISU_ALU_valid = src_ready && GR_ok && (Fu == FuAlu || Fu == FuBju);
+        ISU_ALU_valid = src_ready &&
+                        ((Fu == FuAlu) ? GR_rd_ready : GR_ok) &&
+                        (Fu == FuAlu || Fu == FuBju);
         ISU_MUL_valid = src_ready && GR_ok && Fu == FuMul;
         ISU_LSU_valid = src_ready && GR_ok && Fu == FuLsu;
-        ISU_IFU_ready = !rst && reg_state == WORKING && Fu_ready && GR_ok;
+        ISU_IFU_ready = !rst && reg_state == WORKING && Fu_ready &&
+                        ((Fu == FuAlu) ? GR_rd_ready : GR_ok);
         ISU_WBU_ready = !rst && reg_state == WORKING;
 
         ISU_ALU_data.opalu = Fu == FuBju ? AluAdd : OpAlu_t'(OpSub);
         ISU_ALU_data.src1  = exec_src1;
         ISU_ALU_data.src2  = exec_src2;
         ISU_ALU_data.gr    = rd;
+        ISU_ALU_data.rs1   = rs1;
+        ISU_ALU_data.rs2   = rs2;
+        ISU_ALU_data.rs1_valid =
+            (src1_type != S1_Rs1) || (rs1 == 0) || WBU_bypass_rs1 || GR_rs1_valid;
+        ISU_ALU_data.rs2_valid =
+            (src2_type != S2_Rs2) || (rs2 == 0) || WBU_bypass_rs2 || GR_rs2_valid;
 
         ISU_MUL_data.src1 = Rsrc1;
         ISU_MUL_data.src2 = Rsrc2;

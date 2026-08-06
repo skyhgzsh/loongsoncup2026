@@ -45,6 +45,10 @@ module LSU (
     output Commit_t trace_ext_commit,
     output logic    trace_urt_valid,
     output Commit_t trace_urt_commit,
+    output logic    trace_in_valid,
+    output ISU_LSU_t trace_in_data,
+    output logic    trace_skd_valid,
+    output ISU_LSU_t trace_skd_data,
 `endif
 
     inout  wire [31:0] base_ram_data,
@@ -66,6 +70,38 @@ module LSU (
 );
 
     //=========================================================================
+    // ISU->LSU two-entry elastic buffer (inlined from the SKD instance)
+    //=========================================================================
+
+    ISU_LSU_t reg_data;
+    ISU_LSU_t skid_data;
+    logic     reg_valid;
+    logic     skid_valid;
+
+    logic lsu_isu_out_ready;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            reg_valid  <= 1'b0;
+            skid_valid <= 1'b0;
+        end
+        else begin
+            if (!reg_valid || lsu_isu_out_ready) begin
+                reg_valid <= skid_valid ? 1'b1 : ISU_LSU_valid;
+                reg_data  <= skid_valid ? skid_data : ISU_LSU_data;
+            end
+
+            if (reg_valid && !skid_valid && !lsu_isu_out_ready) begin
+                skid_valid <= ISU_LSU_valid;
+                skid_data  <= ISU_LSU_data;
+            end
+            else if ((!reg_valid || lsu_isu_out_ready) && skid_valid) begin
+                skid_valid <= 1'b0;
+            end
+        end
+    end
+
+    //=========================================================================
     // Address decode
     //=========================================================================
 
@@ -83,7 +119,7 @@ module LSU (
         ifu_is_base = ifu_dom == BAS_DOM;
         ifu_is_ext  = ifu_dom == EXT_DOM;
 
-        isu_dom     = ISU_LSU_data.addr[ADDR_DOM_H:ADDR_DOM_L];
+        isu_dom     = reg_data.addr[ADDR_DOM_H:ADDR_DOM_L];
         isu_is_base = isu_dom == BAS_DOM;
         isu_is_ext  = isu_dom == EXT_DOM;
         isu_is_uart = isu_dom == URT_DOM;
@@ -217,14 +253,15 @@ module LSU (
         ext_ifu_req_data  = IFU_LSU_data;
         LSU_IFU_ready     = (ifu_is_base && bse_ifu_req_ready) || (ifu_is_ext && ext_ifu_req_ready);
 
-        bse_isu_req_valid = ISU_LSU_valid && isu_is_base;
-        bse_isu_req_data = ISU_LSU_data;
-        ext_isu_req_valid = ISU_LSU_valid && isu_is_ext;
-        ext_isu_req_data = ISU_LSU_data;
-        urt_isu_req_valid = ISU_LSU_valid && isu_is_uart;
-        urt_isu_req_data = ISU_LSU_data;
-        LSU_ISU_ready = (isu_is_base && bse_isu_req_ready) || (isu_is_ext && ext_isu_req_ready) ||
+        bse_isu_req_valid = reg_valid && isu_is_base;
+        bse_isu_req_data = reg_data;
+        ext_isu_req_valid = reg_valid && isu_is_ext;
+        ext_isu_req_data = reg_data;
+        urt_isu_req_valid = reg_valid && isu_is_uart;
+        urt_isu_req_data = reg_data;
+        lsu_isu_out_ready = (isu_is_base && bse_isu_req_ready) || (isu_is_ext && ext_isu_req_ready) ||
             (isu_is_uart && urt_isu_req_ready);
+        LSU_ISU_ready = !skid_valid;
     end
 
 `ifdef SIMU
@@ -250,6 +287,11 @@ module LSU (
             commit_valid_urt = 1'b1;
             commit_urt       = trace_urt_commit;
         end
+
+        trace_in_valid  = reg_valid;
+        trace_in_data   = reg_data;
+        trace_skd_valid = skid_valid;
+        trace_skd_data  = skid_data;
     end
 `endif
 

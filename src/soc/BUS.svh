@@ -64,6 +64,13 @@ package BUS;
         data_t   src1;
         data_t   src2;
         gpr_t    gr;
+        gpr_t    rs1;
+        gpr_t    rs2;
+        // Source operands may be issued before the register file is ready;
+        // rs{1,2}_valid=0 means the ALU must bypass the value from the
+        // WBU->ISU writeback stream when it matches rs{1,2}.
+        logic    rs1_valid;
+        logic    rs2_valid;
 `ifdef SIMU
         Commit_t Commit;
 `endif
