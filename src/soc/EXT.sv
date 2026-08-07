@@ -38,30 +38,30 @@ module EXT (
     input  logic     ISU_RAM_ready
 );
     RAM u_RAM (
-        .clk(clk),
-        .rst(rst),
-        .ram_data(ext_ram_data),
-        .ram_addr(ext_ram_addr),
-        .ram_be_n(ext_ram_be_n),
-        .ram_ce_n(ext_ram_ce_n),
-        .ram_oe_n(ext_ram_oe_n),
-        .ram_we_n(ext_ram_we_n),
-        .IFU_RAM_valid(IFU_RAM_valid),
-        .IFU_RAM_data(IFU_RAM_data),
-        .RAM_IFU_ready(RAM_IFU_ready),
-        .RAM_IFU_valid(RAM_IFU_valid),
-        .RAM_IFU_data(RAM_IFU_data),
-        .IFU_RAM_ready(IFU_RAM_ready),
+        .clk             (clk),
+        .rst             (rst),
+        .ram_data        (ext_ram_data),
+        .ram_addr        (ext_ram_addr),
+        .ram_be_n        (ext_ram_be_n),
+        .ram_ce_n        (ext_ram_ce_n),
+        .ram_oe_n        (ext_ram_oe_n),
+        .ram_we_n        (ext_ram_we_n),
+        .IFU_RAM_valid   (IFU_RAM_valid),
+        .IFU_RAM_data    (IFU_RAM_data),
+        .RAM_IFU_ready   (RAM_IFU_ready),
+        .RAM_IFU_valid   (RAM_IFU_valid),
+        .RAM_IFU_data    (RAM_IFU_data),
+        .IFU_RAM_ready   (IFU_RAM_ready),
 `ifdef SIMU
-        .trace_isu_valid(trace_isu_valid),
+        .trace_isu_valid (trace_isu_valid),
         .trace_store_done(trace_store_done),
-        .trace_commit(trace_commit),
+        .trace_commit    (trace_commit),
 `endif
-        .ISU_RAM_valid(ISU_RAM_valid),
-        .ISU_RAM_data(ISU_RAM_data),
-        .RAM_ISU_ready(RAM_ISU_ready),
-        .RAM_ISU_valid(RAM_ISU_valid),
-        .RAM_ISU_data(RAM_ISU_data),
-        .ISU_RAM_ready(ISU_RAM_ready)
+        .ISU_RAM_valid   (ISU_RAM_valid),
+        .ISU_RAM_data    (ISU_RAM_data),
+        .RAM_ISU_ready   (RAM_ISU_ready),
+        .RAM_ISU_valid   (RAM_ISU_valid),
+        .RAM_ISU_data    (RAM_ISU_data),
+        .ISU_RAM_ready   (ISU_RAM_ready)
     );
 endmodule

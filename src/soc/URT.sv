@@ -92,22 +92,22 @@ module URT (
         .ClkFrequency(CLK_FREQ),
         .Baud        (UART_BAUD)
     ) u_tx (
-        .clk       (clk),
-        .TxD_start (tx_start),
-        .TxD_data  (tx_data),
-        .TxD       (tx_serial),
-        .TxD_busy  (tx_busy)
+        .clk      (clk),
+        .TxD_start(tx_start),
+        .TxD_data (tx_data),
+        .TxD      (tx_serial),
+        .TxD_busy (tx_busy)
     );
 
     async_receiver #(
         .ClkFrequency(CLK_FREQ),
         .Baud        (UART_BAUD)
     ) u_rx (
-        .clk            (clk),
-        .RxD            (rxd_d),
-        .RxD_data_ready (rx_dready),
-        .RxD_clear      (rx_dready_q),
-        .RxD_data       (rx_byte)
+        .clk           (clk),
+        .RxD           (rxd_d),
+        .RxD_data_ready(rx_dready),
+        .RxD_clear     (rx_dready_q),
+        .RxD_data      (rx_byte)
     );
 
     assign req_is_write = ISU_URT_data.oplsu[2];
@@ -118,16 +118,14 @@ module URT (
     assign req_taken     = ISU_URT_valid && URT_ISU_ready;
     // One-cycle events sampled by the TX/RX capture logic so no register is
     // driven from two always_ff blocks.
-    assign tx_load = req_taken && req_is_write &&
-                     req_off == UART_DATA_OFFS[5:0] && !dlab && tx_en;
-    assign rx_clear = req_taken && !req_is_write &&
-                      req_off == UART_DATA_OFFS[5:0];
+    assign tx_load       = req_taken && req_is_write && req_off == UART_DATA_OFFS[5:0] && !dlab && tx_en;
+    assign rx_clear      = req_taken && !req_is_write && req_off == UART_DATA_OFFS[5:0];
 
     assign dlab = lcr[7];
     assign txd  = txd_q;
 
     always_comb begin
-        status = '0;
+        status    = '0;
         status[0] = rx_ready;
         status[5] = !tx_busy && !tx_pend_valid;
         status[6] = 1'b1;
@@ -239,9 +237,9 @@ module URT (
                     // Response becomes valid one cycle later so a RX_READY
                     // set by the async receiver on the same edge as the
                     // STATUS request is already visible in the status word.
-                    rsp_pend  <= 1'b1;
-                    rsp_gr    <= ISU_URT_data.gr;
-                    rsp_off   <= req_off;
+                    rsp_pend <= 1'b1;
+                    rsp_gr   <= ISU_URT_data.gr;
+                    rsp_off  <= req_off;
                     if (req_off == UART_DATA_OFFS[5:0]) begin
                         rsp_data <= {{24{rx_data[7]}}, rx_data};
                     end
@@ -263,7 +261,7 @@ module URT (
         end
     end
 
-    assign URT_ISU_valid = req_state;
+    assign URT_ISU_valid     = req_state;
     assign URT_ISU_data.gr   = rsp_gr;
     // STATUS is output live during the response cycle so a RX_READY set in
     // the same cycle as the request is accepted is not lost; DATA and other

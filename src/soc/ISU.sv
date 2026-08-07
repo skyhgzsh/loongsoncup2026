@@ -209,8 +209,7 @@ module ISU (
         // the same taken-branch predicate as the CPU-side redirect check
         // bju_ifu_valid && (flush_bne || flush_jrl); BJU_IFU_valid itself is
         // assigned later in this block, so keep the equivalent expression.
-        if (Fu == FuBju && out_shake &&
-            (OpSub[2] || ~|(Rsrc1 ^ Rsrc2))) begin
+        if (Fu == FuBju && out_shake && (OpSub[2] || ~|(Rsrc1 ^ Rsrc2))) begin
             Commit.NPC = pc_ext(bju_PC_src + bju_PC_add);
         end
 

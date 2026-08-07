@@ -50,7 +50,7 @@ module RAM (
 
     (* iob = "true" *)
     addr_sub_t req_addr;
-//    (* iob = "true" *)
+    //    (* iob = "true" *)
     data_t     req_wdata;
     (* iob = "true" *)
     data_t     rsp_rdata;
@@ -60,7 +60,7 @@ module RAM (
     logic      req_oe_n;
     (* iob = "true" *)
     logic      req_we_n;
-//    (* iob = "true" *)
+    //    (* iob = "true" *)
     strb_t     req_be_n;
 
     assign ram_addr = req_addr;
