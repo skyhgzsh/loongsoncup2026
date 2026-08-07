@@ -69,17 +69,14 @@ module CPU (
     WBU_t     lsu_wbu_raw_data;
     logic     lsu_wbu_raw_ready;
 
-    logic     ifu_isu_core_valid;
-    IFU_ISU_t ifu_isu_core_data;
-    logic     ifu_isu_core_ready;
     logic     ifu_isu_valid;
     IFU_ISU_t ifu_isu_data;
     logic     isu_ifu_ready;
 
-    logic     bju_ifu_raw_valid;
-    BJU_IFU_t bju_ifu_raw_data;
-    logic     bju_ifu_valid;
-    BJU_IFU_t bju_ifu_data;
+    logic     bju_out_raw_valid;
+    BJU_OUT_t bju_out_raw_data;
+    logic     bju_out_valid;
+    BJU_OUT_t bju_out_data;
 
     logic     isu_alu_raw_valid;
     ISU_ALU_t isu_alu_raw_data;
@@ -129,6 +126,8 @@ module CPU (
     logic    trace_urt_valid;
     Commit_t trace_urt_commit;
 
+    logic     ifu_isu_trace_core_valid;
+    IFU_ISU_t ifu_isu_trace_core_data;
     logic     ifu_isu_skd_valid;
     IFU_ISU_t ifu_isu_skd_data;
     logic     ifu_lsu_skd_unused_valid;
@@ -153,32 +152,14 @@ module CPU (
     // instruction fetched from the pre-redirect PC.
     always_ff @(posedge clk) begin
         if (rst) begin
-            bju_ifu_valid <= 1'b0;
-            bju_ifu_data  <= '0;
+            bju_out_valid <= 1'b0;
+            bju_out_data  <= '0;
         end
         else begin
-            bju_ifu_valid <= bju_ifu_raw_valid;
-            bju_ifu_data  <= bju_ifu_raw_data;
+            bju_out_valid <= bju_out_raw_valid;
+            bju_out_data  <= bju_out_raw_data;
         end
     end
-
-    SKD #(
-        .T(IFU_ISU_t)
-    ) u_skd_ifu_isu (
-        .clk,
-        .rst,
-          .flu            (bju_ifu_valid && (bju_ifu_data.jrl_en || (bju_ifu_data.beq_en && &bju_ifu_data.beq_src))),
-          .in_valid       (ifu_isu_core_valid),
-          .in_data        (ifu_isu_core_data),
-          .in_ready       (ifu_isu_core_ready),
-          .out_valid      (ifu_isu_valid),
-          .out_data       (ifu_isu_data),
-          .out_ready      (isu_ifu_ready)
-`ifdef SIMU,
-          .trace_skd_valid(ifu_isu_skd_valid)
-        , .trace_skd_data (ifu_isu_skd_data)
-`endif
-    );
 
     // Keep request and response traffic elastic at the LSU boundary.  The
     // buffers also isolate the IFU/ISU combinational readiness paths from
@@ -240,17 +221,23 @@ module CPU (
     IFU u_IFU (
         .clk,
         .rst,
-        .BJU_IFU_valid(bju_ifu_valid),
-        .BJU_IFU_data (bju_ifu_data),
-        .IFU_ISU_valid(ifu_isu_core_valid),
-        .IFU_ISU_data (ifu_isu_core_data),
-        .ISU_IFU_ready(ifu_isu_core_ready),
+        .BJU_OUT_valid(bju_out_valid),
+        .BJU_OUT_data (bju_out_data),
+        .IFU_ISU_valid(ifu_isu_valid),
+        .IFU_ISU_data (ifu_isu_data),
+        .ISU_IFU_ready(isu_ifu_ready),
         .IFU_LSU_valid(ifu_lsu_raw_valid),
         .IFU_LSU_data (ifu_lsu_raw_data),
         .LSU_IFU_ready(ifu_lsu_raw_ready),
         .LSU_IFU_valid,
         .LSU_IFU_data,
         .IFU_LSU_ready
+`ifdef SIMU
+        ,.trace_core_valid(ifu_isu_trace_core_valid)
+        ,.trace_core_data (ifu_isu_trace_core_data)
+        ,.trace_skd_valid(ifu_isu_skd_valid)
+        ,.trace_skd_data (ifu_isu_skd_data)
+`endif
     );
 
     SKD #(
@@ -403,8 +390,8 @@ module CPU (
         .IFU_ISU_valid(ifu_isu_valid),
         .IFU_ISU_data (ifu_isu_data),
         .ISU_IFU_ready(isu_ifu_ready),
-        .BJU_IFU_valid(bju_ifu_raw_valid),
-        .BJU_IFU_data (bju_ifu_raw_data),
+        .BJU_OUT_valid(bju_out_raw_valid),
+        .BJU_OUT_data (bju_out_raw_data),
         .ISU_ALU_valid(isu_alu_raw_valid),
         .ISU_ALU_data (isu_alu_raw_data),
         .ALU_ISU_ready(isu_alu_raw_ready),
@@ -435,16 +422,16 @@ module CPU (
         commit_valid_wbu = wbu_isu_valid;
         commit_wbu       = wbu_isu_data.Commit;
 
-        // BJU_IFU_valid now pulses for every branch/jump dispatch; only a
+        // BJU_OUT_valid now pulses for every branch/jump dispatch; only a
         // taken branch or JIRL actually redirects the fetch stream.
-        konata_flush_valid = bju_ifu_valid && (bju_ifu_data.jrl_en || (bju_ifu_data.beq_en && &bju_ifu_data.beq_src));
-        konata_flush_cntr  = bju_ifu_data.Commit.cntr;
+        konata_flush_valid = bju_out_valid && (bju_out_data.jrl_en || (bju_out_data.beq_en && &bju_out_data.beq_src));
+        konata_flush_cntr  = bju_out_data.Commit.cntr;
 
         for (int i = 0; i < KONATA_LANE_COUNT; i = i + 1) begin
             konata_lanes[i] = '0;
         end
 
-        konata_lanes[0] = '{ifu_isu_core_valid, KonataIFU, ifu_isu_core_data.Commit};
+        konata_lanes[0] = '{ifu_isu_trace_core_valid, KonataIFU, ifu_isu_trace_core_data.Commit};
         konata_lanes[1] = '{ifu_isu_skd_valid, KonataSKD_IFU_ISU, ifu_isu_skd_data.Commit};
         konata_lanes[2] = '{ifu_isu_valid, KonataISU, ifu_isu_data.Commit};
 

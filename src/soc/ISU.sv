@@ -16,8 +16,8 @@ module ISU (
     output logic     ISU_IFU_ready,
 
     // BJU
-    output logic     BJU_IFU_valid,
-    output BJU_IFU_t BJU_IFU_data,
+    output logic     BJU_OUT_valid,
+    output BJU_OUT_t BJU_OUT_data,
 
     // ALU
     output logic     ISU_ALU_valid,
@@ -103,7 +103,7 @@ module ISU (
 `endif
 
     always_comb begin
-        BJU_IFU_data = '0;
+        BJU_OUT_data = '0;
         ISU_ALU_data = '0;
         ISU_MUL_data = '0;
         ISU_LSU_data = '0;
@@ -214,21 +214,21 @@ module ISU (
         ISU_LSU_data.Commit = Commit;
 `endif
 
-        BJU_IFU_valid       = Fu == FuBju && out_shake;
-        BJU_IFU_data.jrl_en = OpSub[2];
-        BJU_IFU_data.beq_en = Fu == FuBju && !OpSub[2];
+        BJU_OUT_valid       = Fu == FuBju && out_shake;
+        BJU_OUT_data.jrl_en = OpSub[2];
+        BJU_OUT_data.beq_en = Fu == FuBju && !OpSub[2];
 
         for (int i = 0; i < 10; i = i + 1) begin
-            BJU_IFU_data.beq_src[i] = (Rsrc1[3*i +: 3] == Rsrc2[3*i +: 3]);
+            BJU_OUT_data.beq_src[i] = (Rsrc1[3*i +: 3] == Rsrc2[3*i +: 3]);
         end
-        BJU_IFU_data.beq_src[10] = (Rsrc1[30 +: 2] == Rsrc2[30 +: 2]);
+        BJU_OUT_data.beq_src[10] = (Rsrc1[30 +: 2] == Rsrc2[30 +: 2]);
 
-        BJU_IFU_data.PCsrc = bju_PC_src;
-        BJU_IFU_data.PCadd = bju_PC_add;
+        BJU_OUT_data.PCsrc = bju_PC_src;
+        BJU_OUT_data.PCadd = bju_PC_add;
 `ifdef SIMU
-        BJU_IFU_data.Commit      = '0;
-        BJU_IFU_data.Commit.cntr = Commit.cntr + 1'b1;
-        BJU_IFU_data.Commit.PC   = pc_ext(bju_PC_src + bju_PC_add);
+        BJU_OUT_data.Commit      = '0;
+        BJU_OUT_data.Commit.cntr = Commit.cntr + 1'b1;
+        BJU_OUT_data.Commit.PC   = pc_ext(bju_PC_src + bju_PC_add);
 `endif
     end
 

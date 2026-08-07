@@ -21,7 +21,7 @@ package BUS;
 `ifdef SIMU
         Commit_t     Commit;
 `endif
-    } BJU_IFU_t;
+    } BJU_OUT_t;
 
     typedef struct packed {
         PC_t     addr;

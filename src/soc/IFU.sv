@@ -10,12 +10,21 @@ module IFU (
     input logic clk,
     input logic rst,
 
-    input logic     BJU_IFU_valid,
-    input BJU_IFU_t BJU_IFU_data,
+    input logic     BJU_OUT_valid,
+    input BJU_OUT_t BJU_OUT_data,
 
     output logic     IFU_ISU_valid,
     output IFU_ISU_t IFU_ISU_data,
     input  logic     ISU_IFU_ready,
+
+`ifdef SIMU
+    // Konata observation points: IFU core output (before the skid) and the
+    // elastic buffer's extra skid entry.
+    output logic     trace_core_valid,
+    output IFU_ISU_t trace_core_data,
+    output logic     trace_skd_valid,
+    output IFU_ISU_t trace_skd_data,
+`endif
 
     output logic     IFU_LSU_valid,
     output IFU_LSU_t IFU_LSU_data,
@@ -24,6 +33,21 @@ module IFU (
     input  LSU_IFU_t LSU_IFU_data,
     output logic     IFU_LSU_ready
 );
+
+    // IFU core fetch output feeds the internal two-entry elastic buffer;
+    // IFU_ISU_valid/data are the buffer's outputs toward ISU.
+    logic     ifu_isu_core_valid;
+    IFU_ISU_t ifu_isu_core_data;
+    logic     ifu_isu_core_ready;
+
+    // Two-entry elastic buffer state (same behavior as SKD, kept local so
+    // the redirect predicate and the buffer control share one module).
+    IFU_ISU_t reg_data;
+    IFU_ISU_t skd_data;
+    logic     reg_valid;
+    logic     skd_valid;
+    logic     reg_valid_flu;
+    logic     skd_valid_flu;
 
     //==========================================================================
     // Type and Width
@@ -105,7 +129,8 @@ module IFU (
     inst_dec_t ICU_inst_dec;
 
     logic bju_flush;
-    PC_t  bju_PC;
+    assign bju_flush = BJU_OUT_valid && (BJU_OUT_data.jrl_en || (BJU_OUT_data.beq_en && &BJU_OUT_data.beq_src));
+    PC_t bju_PC;
 
     logic out_shake;
     PC_t  nxt_PC;
@@ -124,8 +149,8 @@ module IFU (
     //==========================================================================
 
     always_comb begin
-        IFU_ISU_data = '0;
-        IFU_LSU_data = '0;
+        ifu_isu_core_data = '0;
+        IFU_LSU_data      = '0;
 
         inst_comp_out = inst_compress(LSU_IFU_data.data, {ICU_top, ICU_tag, ICU_idx, rsp_off});
 
@@ -140,29 +165,30 @@ module IFU (
 
         nxt_PC = ICU_inst_dec.NPC;
 
-        bju_flush = BJU_IFU_valid && (BJU_IFU_data.jrl_en || (BJU_IFU_data.beq_en && &BJU_IFU_data.beq_src));
-        bju_PC    = BJU_IFU_data.PCsrc + BJU_IFU_data.PCadd;
+        bju_PC = BJU_OUT_data.PCsrc + BJU_OUT_data.PCadd;
 
-        IFU_ISU_valid          = !rst && !bju_flush && ICU_state == RUNNING && hit;
-        IFU_ISU_data.PC        = {PCU_top, PCU_tag, PCU_idx, PCU_off};
-        IFU_ISU_data.rs1       = ICU_inst_dec.rs1;
-        IFU_ISU_data.rs2       = ICU_inst_dec.rs2;
-        IFU_ISU_data.rd        = ICU_inst_dec.rd;
-        IFU_ISU_data.src1_type = ICU_inst_dec.src1_type;
-        IFU_ISU_data.src2_type = ICU_inst_dec.src2_type;
-        IFU_ISU_data.Fu        = ICU_inst_dec.Fu;
-        IFU_ISU_data.OpSub     = ICU_inst_dec.OpSub;
-        IFU_ISU_data.imm       = ICU_inst_dec.imm;
-        out_shake              = IFU_ISU_valid && ISU_IFU_ready;
+        ifu_isu_core_valid          = !rst && !bju_flush && ICU_state == RUNNING && hit;
+        ifu_isu_core_data.PC        = {PCU_top, PCU_tag, PCU_idx, PCU_off};
+        ifu_isu_core_data.rs1       = ICU_inst_dec.rs1;
+        ifu_isu_core_data.rs2       = ICU_inst_dec.rs2;
+        ifu_isu_core_data.rd        = ICU_inst_dec.rd;
+        ifu_isu_core_data.src1_type = ICU_inst_dec.src1_type;
+        ifu_isu_core_data.src2_type = ICU_inst_dec.src2_type;
+        ifu_isu_core_data.Fu        = ICU_inst_dec.Fu;
+        ifu_isu_core_data.OpSub     = ICU_inst_dec.OpSub;
+        ifu_isu_core_data.imm       = ICU_inst_dec.imm;
+        out_shake                   = ifu_isu_core_valid && ifu_isu_core_ready;
 
 `ifdef SIMU
         // Keep the original 32-bit instruction for difftest/Konata while the
         // compressed instruction remains the execution datapath encoding.
-        IFU_ISU_data.Commit      = '0;
-        IFU_ISU_data.Commit.cntr = PCU_cntr;
-        IFU_ISU_data.Commit.PC   = pc_ext({PCU_top, PCU_tag, PCU_idx, PCU_off});
-        IFU_ISU_data.Commit.inst = ICU_rawinst[{PCU_idx, PCU_off}];
-        IFU_ISU_data.Commit.NPC  = pc_ext(nxt_PC);
+        ifu_isu_core_data.Commit      = '0;
+        ifu_isu_core_data.Commit.cntr = PCU_cntr;
+        ifu_isu_core_data.Commit.PC   = pc_ext({PCU_top, PCU_tag, PCU_idx, PCU_off});
+        ifu_isu_core_data.Commit.inst = ICU_rawinst[{PCU_idx, PCU_off}];
+        ifu_isu_core_data.Commit.NPC  = pc_ext(nxt_PC);
+        trace_core_valid              = ifu_isu_core_valid;
+        trace_core_data               = ifu_isu_core_data;
 `endif
 
         // BJU redirect changes the fetch PC, but does not interrupt an ICU refill.
@@ -170,6 +196,39 @@ module IFU (
         IFU_LSU_data.addr = {ICU_top, ICU_tag, ICU_idx, req_off};
 
         IFU_LSU_ready = !rst && ICU_state == FILLING;
+    end
+
+    always_comb begin
+        reg_valid_flu      = reg_valid && !bju_flush;
+        skd_valid_flu      = skd_valid && !bju_flush;
+        ifu_isu_core_ready = !skd_valid_flu;
+        IFU_ISU_valid      = reg_valid_flu;
+        IFU_ISU_data       = reg_data;
+`ifdef SIMU
+        trace_skd_valid = skd_valid_flu;
+        trace_skd_data  = skd_data;
+`endif
+    end
+
+    always_ff @(posedge clk) begin
+        if (rst || bju_flush) begin
+            reg_valid <= 1'b0;
+            skd_valid <= 1'b0;
+        end
+        else begin
+            if (!reg_valid || ISU_IFU_ready) begin
+                reg_valid <= skd_valid ? 1'b1 : ifu_isu_core_valid;
+                reg_data  <= skd_valid ? skd_data : ifu_isu_core_data;
+            end
+
+            if (reg_valid && !skd_valid && !ISU_IFU_ready) begin
+                skd_valid <= ifu_isu_core_valid;
+                skd_data  <= ifu_isu_core_data;
+            end
+            else if ((!reg_valid || ISU_IFU_ready) && skd_valid) begin
+                skd_valid <= 1'b0;
+            end
+        end
     end
 
     //==========================================================================
@@ -192,7 +251,7 @@ module IFU (
             PCU_idx <= bju_PC[IDX_H:IDX_L];
             PCU_off <= bju_PC[OFF_H:OFF_L];
 `ifdef SIMU
-            PCU_cntr <= BJU_IFU_data.Commit.cntr;
+            PCU_cntr <= BJU_OUT_data.Commit.cntr;
 `endif
         end
         else if (out_shake) begin
