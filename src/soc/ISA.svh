@@ -164,9 +164,9 @@ package ISA;
         logic [25:22] func4 = inst_raw[25:22];
         logic [21:15] func7 = inst_raw[21:15];
 
-        gpr_t rk = inst_raw[14:10];
-        gpr_t rj = inst_raw[9:5];
-        gpr_t ri = inst_raw[4:0];
+        agr_t rk = inst_raw[14:10];
+        agr_t rj = inst_raw[9:5];
+        agr_t ri = inst_raw[4:0];
 
         logic [11:0] m12 = {func7, rk};
         logic [19:0] h20 = {func4[24:22], func7, rk, rj};
@@ -262,9 +262,9 @@ package ISA;
     } src2_t;
 
     typedef struct packed {
-        gpr_t        rs1;
-        gpr_t        rs2;
-        gpr_t        rd;
+        agr_t        rs1;
+        agr_t        rs2;
+        agr_t        rd;
         src1_t       src1_type;
         src2_t       src2_type;
         Fu_t         Fu;
@@ -276,9 +276,9 @@ package ISA;
     function automatic inst_dec_t inst_decode(input inst_t inst, PC_t PC);
         inst_dec_t inst_dec;
 
-        gpr_t ri = inst[4:0];
-        gpr_t rj = inst[9:5];
-        gpr_t rk = inst[14:10];
+        agr_t ri = inst[4:0];
+        agr_t rj = inst[9:5];
+        agr_t rk = inst[14:10];
 
         PC_t APC = PC + PC_t'(1);
         PC_t BPC = {PC[22:17] + {{5{inst[26]}}, inst[25]}, inst[24:15], inst[4:0]};

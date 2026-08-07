@@ -14,7 +14,8 @@ package CFG;
 
     // ISA - Architecture
 
-    localparam int GPR_CNT = 32;
+    localparam int ARCH_GPR_CNT = 32;
+    localparam int PHY_GPR_CNT  = 48;
 
     // ISA - Init
 
@@ -77,10 +78,19 @@ package CFG;
     localparam int INST_L = 0;
     typedef logic [INST_H:INST_L] inst_t;
 
-    localparam int GPR_W = $clog2(GPR_CNT);
-    localparam int GPR_H = GPR_W - 1;
-    localparam int GPR_L = 0;
-    typedef logic [GPR_H:GPR_L] gpr_t;
+    // Architectural (logical) register number.
+
+    localparam int ARCH_GPR_W = $clog2(ARCH_GPR_CNT);
+    localparam int ARCH_GPR_H = ARCH_GPR_W - 1;
+    localparam int ARCH_GPR_L = 0;
+    typedef logic [ARCH_GPR_H:ARCH_GPR_L] agr_t;
+
+    // Physical register number.
+
+    localparam int PHY_GPR_W = $clog2(PHY_GPR_CNT);
+    localparam int PHY_GPR_H = PHY_GPR_W - 1;
+    localparam int PHY_GPR_L = 0;
+    typedef logic [PHY_GPR_H:PHY_GPR_L] pgr_t;
 
     // Widths & Types - Address & PC
 

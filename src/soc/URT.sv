@@ -70,7 +70,7 @@ module URT (
     // Request/response slot.
     logic        req_state;
     logic        rsp_pend;
-    gpr_t        rsp_gr;
+    agr_t        rsp_gr;
     logic  [5:0] rsp_off;
     data_t       rsp_data;
 `ifdef SIMU

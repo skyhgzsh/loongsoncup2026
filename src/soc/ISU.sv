@@ -42,10 +42,10 @@ module ISU (
 
     logic out_shake;
 
-    (* ram_style = "distributed" *) data_t reg_GPR[GPR_CNT-1:1];
+    (* ram_style = "distributed" *) data_t reg_GPR[ARCH_GPR_CNT-1:1];
 
-    (* ram_style = "distributed" *)logic ISU_GPR_state[GPR_CNT-1:0];
-    (* ram_style = "distributed" *)logic WBU_GPR_state[GPR_CNT-1:0];
+    (* ram_style = "distributed" *)logic ISU_GPR_state[ARCH_GPR_CNT-1:0];
+    (* ram_style = "distributed" *)logic WBU_GPR_state[ARCH_GPR_CNT-1:0];
 
     typedef enum logic {
         INITIAL,
@@ -53,10 +53,10 @@ module ISU (
     } state_t;
 
     state_t reg_state;
-    gpr_t   init_counter;
+    agr_t   init_counter;
 
     logic  WBU_valid;
-    gpr_t  WBU_rd;
+    agr_t  WBU_rd;
     data_t WBU_data;
 
     PC_t PC;
@@ -66,9 +66,9 @@ module ISU (
     logic GR_rd_ready;
     logic GR_ok;
 
-    gpr_t        rs1;
-    gpr_t        rs2;
-    gpr_t        rd;
+    agr_t        rs1;
+    agr_t        rs2;
+    agr_t        rd;
     src1_t       src1_type;
     src2_t       src2_type;
     logic  [2:0] OpSub;
@@ -77,10 +77,10 @@ module ISU (
     logic        src_ready;
 
     logic ISU_GPR_state_wen;
-    gpr_t ISU_GPR_state_waddr;
+    agr_t ISU_GPR_state_waddr;
     logic ISU_GPR_state_wdata;
     logic WBU_GPR_state_wen;
-    gpr_t WBU_GPR_state_waddr;
+    agr_t WBU_GPR_state_waddr;
     logic WBU_GPR_state_wdata;
 
     data_t Rsrc1, Rsrc2;
@@ -205,12 +205,7 @@ module ISU (
             Commit.data = Rsrc2;
         end
 
-        // Resolve NPC before Commit is copied into the FU bundles.  This is
-        // the same taken-branch predicate as the CPU-side redirect check
-        // bju_ifu_valid && (flush_bne || flush_jrl); BJU_IFU_valid itself is
-        // assigned later in this block, so keep the equivalent expression.
-        if (Fu == FuBju && out_shake &&
-            (OpSub[2] || ~|(Rsrc1 ^ Rsrc2))) begin
+        if (Fu == FuBju && out_shake && (OpSub[2] || ~|(Rsrc1 ^ Rsrc2))) begin
             Commit.NPC = pc_ext(bju_PC_src + bju_PC_add);
         end
 
@@ -219,11 +214,17 @@ module ISU (
         ISU_LSU_data.Commit = Commit;
 `endif
 
-        BJU_IFU_valid          = Fu == FuBju && out_shake;
-        BJU_IFU_data.flush_jrl = OpSub[2];
-        BJU_IFU_data.flush_bne = ~|(Rsrc1 ^ Rsrc2);
-        BJU_IFU_data.PCsrc     = bju_PC_src;
-        BJU_IFU_data.PCadd     = bju_PC_add;
+        BJU_IFU_valid       = Fu == FuBju && out_shake;
+        BJU_IFU_data.jrl_en = OpSub[2];
+        BJU_IFU_data.beq_en = Fu == FuBju && !OpSub[2];
+
+        for (int i = 0; i < 10; i = i + 1) begin
+            BJU_IFU_data.beq_src[i] = (Rsrc1[3*i +: 3] == Rsrc2[3*i +: 3]);
+        end
+        BJU_IFU_data.beq_src[10] = (Rsrc1[30 +: 2] == Rsrc2[30 +: 2]);
+
+        BJU_IFU_data.PCsrc = bju_PC_src;
+        BJU_IFU_data.PCadd = bju_PC_add;
 `ifdef SIMU
         BJU_IFU_data.Commit      = '0;
         BJU_IFU_data.Commit.cntr = Commit.cntr + 1'b1;
@@ -251,7 +252,7 @@ module ISU (
         else begin
             init_counter <= init_counter + 1'b1;
 
-            if (init_counter == gpr_t'(GPR_CNT - 1)) begin
+            if (init_counter == agr_t'(ARCH_GPR_CNT - 1)) begin
                 reg_state <= WORKING;
             end
         end

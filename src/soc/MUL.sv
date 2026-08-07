@@ -29,7 +29,7 @@ module MUL (
     logic        s0_ready;
     logic [31:0] s0_a;
     logic [31:0] s0_b;
-    gpr_t        s0_gr;
+    agr_t        s0_gr;
 `ifdef SIMU
     Commit_t s0_Commit;
 `endif
@@ -37,7 +37,7 @@ module MUL (
     logic        reg_s1_valid;
     logic        s1_ready;
     logic [31:0] s1_ab;
-    gpr_t        s1_gr;
+    agr_t        s1_gr;
 `ifdef SIMU
     Commit_t s1_Commit;
 `endif

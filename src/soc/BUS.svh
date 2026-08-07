@@ -13,12 +13,13 @@ package BUS;
     //==========================================================================
 
     typedef struct packed {
-        logic    flush_jrl;
-        logic    flush_bne;
-        PC_t     PCsrc;
-        PC_t     PCadd;
+        logic        jrl_en;
+        logic        beq_en;
+        logic [10:0] beq_src;
+        PC_t         PCsrc;
+        PC_t         PCadd;
 `ifdef SIMU
-        Commit_t Commit;
+        Commit_t     Commit;
 `endif
     } BJU_IFU_t;
 
@@ -38,9 +39,9 @@ package BUS;
 
     typedef struct packed {
         PC_t         PC;
-        gpr_t        rs1;
-        gpr_t        rs2;
-        gpr_t        rd;
+        agr_t        rs1;
+        agr_t        rs2;
+        agr_t        rd;
         src1_t       src1_type;
         src2_t       src2_type;
         Fu_t         Fu;
@@ -53,7 +54,7 @@ package BUS;
 
     typedef struct packed {
         data_t   data;
-        gpr_t    gr;
+        agr_t    gr;
 `ifdef SIMU
         Commit_t Commit;
 `endif
@@ -63,7 +64,7 @@ package BUS;
         OpAlu_t  opalu;
         data_t   src1;
         data_t   src2;
-        gpr_t    gr;
+        agr_t    gr;
 `ifdef SIMU
         Commit_t Commit;
 `endif
@@ -72,7 +73,7 @@ package BUS;
     typedef struct packed {
         data_t   src1;
         data_t   src2;
-        gpr_t    gr;
+        agr_t    gr;
 `ifdef SIMU
         Commit_t Commit;
 `endif
@@ -82,7 +83,7 @@ package BUS;
         OpLsu_t  oplsu;
         waddr_t  addr;
         data_t   data;
-        gpr_t    gr;
+        agr_t    gr;
 `ifdef SIMU
         Commit_t Commit;
 `endif

@@ -73,7 +73,7 @@ module RAM (
     logic         req_src;
     OpLsu_t       req_oplsu;
     logic   [1:0] req_shift;
-    gpr_t         req_gr;
+    agr_t         req_gr;
     logic         req_end;
 
 `ifdef SIMU
@@ -86,7 +86,7 @@ module RAM (
     data_t           ing_RAM_data;
     logic            ing_RAM_src;
     logic      [1:0] ing_RAM_shift;
-    gpr_t            ing_RAM_gr;
+    agr_t            ing_RAM_gr;
 
     logic RAM_ing_ready;
     logic ing_RAM_shake;
@@ -196,7 +196,7 @@ module RAM (
     OpLsu_t       rsp_oplsu;
     data_t        rsp_tdata;
     data_t        rsp_odata;
-    gpr_t         rsp_gr;
+    agr_t         rsp_gr;
     logic         rsp_src;
 `ifdef SIMU
     Commit_t rsp_Commit;

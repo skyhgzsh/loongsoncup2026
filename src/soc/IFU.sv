@@ -140,7 +140,7 @@ module IFU (
 
         nxt_PC = ICU_inst_dec.NPC;
 
-        bju_flush = BJU_IFU_valid && (BJU_IFU_data.flush_bne || BJU_IFU_data.flush_jrl);
+        bju_flush = BJU_IFU_valid && (BJU_IFU_data.jrl_en || (BJU_IFU_data.beq_en && &BJU_IFU_data.beq_src));
         bju_PC    = BJU_IFU_data.PCsrc + BJU_IFU_data.PCadd;
 
         IFU_ISU_valid          = !rst && !bju_flush && ICU_state == RUNNING && hit;
