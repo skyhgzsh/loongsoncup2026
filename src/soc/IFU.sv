@@ -1,0 +1,345 @@
+`include "CFG.svh"
+`include "ISA.svh"
+`include "BUS.svh"
+
+import CFG::*;
+import ISA::*;
+import BUS::*;
+
+module IFU (
+    input logic clk,
+    input logic rst,
+
+    input logic     XIU_OUT_valid,
+    input XIU_OUT_t XIU_OUT_data,
+
+    output logic     IFU_BSE_valid,
+    output IFU_RAM_t IFU_BSE_data,
+    input  logic     BSE_IFU_ready,
+
+    output logic     IFU_EXT_valid,
+    output IFU_RAM_t IFU_EXT_data,
+    input  logic     EXT_IFU_ready,
+
+    input  logic     BSE_IFU_valid,
+    input  RAM_IFU_t BSE_IFU_data,
+    output logic     IFU_BSE_ready,
+
+    input  logic     EXT_IFU_valid,
+    input  RAM_IFU_t EXT_IFU_data,
+    output logic     IFU_EXT_ready,
+
+    output logic     IFU_RRU_valid,
+    output IFU_RFU_t IFU_RRU_data,
+    input  logic     RRU_IFU_ready
+);
+
+    //==========================================================================
+    // Type and Width
+    //==========================================================================
+
+    // |23|22|21|20|19|18|17|16|15|14|13|12|11|10|09|08|07|06|05|04|03|02|
+    // |                   TOP                   | TAG |I|     OFF       |
+
+    localparam int InstPerLine = 32;
+    localparam int OFF_W = $clog2(InstPerLine);
+    localparam int OFF_L = PC_L;
+    localparam int OFF_H = OFF_L + OFF_W - 1;
+    typedef logic [OFF_H:OFF_L] off_t;
+
+    localparam int LinePerCash = 2;
+    localparam int IDX_W = $clog2(LinePerCash);
+    localparam int IDX_L = OFF_H + 1;
+    localparam int IDX_H = IDX_L + IDX_W - 1;
+    typedef logic [IDX_H:IDX_L] idx_t;
+
+    localparam int InstPerCash = InstPerLine * LinePerCash;
+
+    localparam int TAG_W = 2;
+    localparam int TAG_L = IDX_H + 1;
+    localparam int TAG_H = TAG_L - 1 + TAG_W;
+    typedef logic [TAG_H:TAG_L] tag_t;
+
+    localparam int TOP_L = TAG_H + 1;
+    localparam int TOP_H = PC_H;
+    typedef logic [TOP_H:TOP_L] top_t;
+
+    typedef enum logic {
+        RUNNING,
+        FILLING
+    } state_t;
+
+    //==========================================================================
+    // Register
+    //==========================================================================
+
+    top_t PCU_top;
+    tag_t PCU_tag;
+    idx_t PCU_idx;
+    off_t PCU_off;
+`ifdef SIMU
+    logic [31:0] PCU_cntr;
+`endif
+
+    state_t ICU_state;
+
+    top_t ICU_top;
+    tag_t ICU_tag;
+    idx_t ICU_idx;
+    off_t req_off;
+    logic req_end;
+    off_t rsp_off;
+    off_t rsp_off_buf;
+    logic rsp_end;
+
+    logic [LinePerCash-1:0] ICU_valid;
+
+    tag_t  ICU_idxtag[LinePerCash-1:0];
+    (* ram_style = "distributed" *)inst_t ICU_inst  [InstPerCash-1:0];
+
+`ifdef SIMU
+    data_t ICU_rawinst[InstPerCash-1:0];
+`endif
+
+    //==========================================================================
+    // RAM req
+    //==========================================================================
+
+    logic     IFU_RAM_valid;
+    IFU_RAM_t IFU_RAM_data;
+    logic     RAM_IFU_ready;
+    logic     IFU_RAM_shake;
+
+    always_comb begin : ram_req_comb
+        IFU_RAM_valid     = !rst && ICU_state == FILLING && !req_end;
+        IFU_RAM_data.addr = {ICU_top[21:10], ICU_tag, ICU_idx, req_off};
+
+        IFU_BSE_valid = IFU_RAM_valid && ICU_top[22] == BSE_DOM[22];
+        IFU_EXT_valid = IFU_RAM_valid && ICU_top[22] == EXT_DOM[22];
+        IFU_BSE_data  = IFU_RAM_data;
+        IFU_EXT_data  = IFU_RAM_data;
+
+        RAM_IFU_ready = ICU_top[22] == BSE_DOM[22] ? BSE_IFU_ready : EXT_IFU_ready;
+
+        IFU_RAM_shake = IFU_RAM_valid && RAM_IFU_ready;
+    end
+
+    always_ff @(posedge clk) begin : ram_req_ff
+        unique case (ICU_state)
+            RUNNING: begin
+                req_off <= '0;
+                req_end <= 1'b0;
+            end
+            FILLING: begin
+                if (IFU_RAM_shake) begin
+                    req_off <= req_off + 1'b1;
+                    if (&req_off) begin
+                        req_end <= 1'b1;
+                    end
+                end
+            end
+        endcase
+    end
+
+    //==========================================================================
+    // RAM rsp
+    //==========================================================================
+
+    logic     RAM_IFU_valid;
+    RAM_IFU_t RAM_IFU_data;
+    logic     IFU_RAM_ready;
+    logic     RAM_IFU_shake;
+
+    inst_cmp_t inst_cmp;
+    inst_cmp_t inst_cmp_buf;
+
+    always_comb begin : ram_rsp_comb
+        IFU_RAM_ready = !rst && ICU_state == FILLING && !rsp_end;
+
+        IFU_BSE_ready = ICU_top[22] == BSE_DOM[22] && IFU_RAM_ready;
+        IFU_EXT_ready = ICU_top[22] == EXT_DOM[22] && IFU_RAM_ready;
+
+        RAM_IFU_valid = ICU_top[22] == BSE_DOM[22] ? BSE_IFU_valid : EXT_IFU_valid;
+        RAM_IFU_data  = ICU_top[22] == BSE_DOM[22] ? BSE_IFU_data : EXT_IFU_data;
+
+        RAM_IFU_shake = RAM_IFU_valid && IFU_RAM_ready;
+
+        inst_cmp = inst_compress(RAM_IFU_data.data, {ICU_top, ICU_tag, ICU_idx, rsp_off});
+    end
+
+    always_ff @(posedge clk) begin : ram_rsp_ff
+        rsp_off_buf  <= rsp_off;
+        inst_cmp_buf <= inst_cmp;
+        unique case (ICU_state)
+            RUNNING: begin
+                rsp_off <= '0;
+                rsp_end <= 1'b0;
+            end
+            FILLING: begin
+                ICU_inst[{ICU_idx, rsp_off_buf}] <= inst_cmp_buf.inst_cmp;
+`ifdef SIMU
+                if (!rsp_end) begin
+                    ICU_rawinst[{ICU_idx, rsp_off}] <= RAM_IFU_data.data;
+                end
+`endif
+
+                if (RAM_IFU_shake) begin
+                    rsp_off <= rsp_off + 1'b1;
+                    if (&rsp_off) begin
+                        rsp_end <= 1'b1;
+                    end
+                end
+            end
+        endcase
+    end
+
+    //==========================================================================
+    // PCU
+    //==========================================================================
+
+    logic hit_top;
+    logic hit_idxtag;
+    logic hit_valid;
+    logic hit;
+
+    logic out_shake;
+    PC_t  nxt_PC;
+
+    inst_t     ICU_inst_out;
+    inst_dec_t ICU_inst_dec;
+
+    logic     res_IFU_RRU_valid;
+    IFU_RFU_t res_IFU_RRU_data;
+    logic     res_RRU_IFU_ready;
+
+    logic flush;
+
+    always_comb begin : icu_comb
+        hit_top    = ~|(PCU_top ^ ICU_top);
+        hit_idxtag = PCU_tag == ICU_idxtag[PCU_idx];
+        hit_valid  = ICU_valid[PCU_idx];
+        hit        = hit_top && hit_idxtag && hit_valid;
+
+        ICU_inst_out = ICU_inst[{PCU_idx, PCU_off}];
+        ICU_inst_dec = inst_decode(ICU_inst_out, {PCU_top, PCU_tag, PCU_idx, PCU_off});
+
+        flush = XIU_OUT_valid && XIU_OUT_data.flush_valid;
+
+        res_IFU_RRU_valid = !rst && !flush && ICU_state == RUNNING && hit;
+
+        nxt_PC                  = ICU_inst_dec.NPC;
+        res_IFU_RRU_data.decode = ICU_inst_dec.decode;
+
+        out_shake = res_IFU_RRU_valid && res_RRU_IFU_ready;
+
+`ifdef SIMU
+        // Keep the original 32-bit instruction for difftest/Konata while the
+        // compressed instruction remains the execution datapath encoding.
+        res_IFU_RRU_data.Commit      = '0;
+        res_IFU_RRU_data.Commit.cntr = PCU_cntr;
+        res_IFU_RRU_data.Commit.PC   = pc_ext({PCU_top, PCU_tag, PCU_idx, PCU_off});
+        res_IFU_RRU_data.Commit.inst = ICU_rawinst[{PCU_idx, PCU_off}];
+        res_IFU_RRU_data.Commit.NPC  = pc_ext(nxt_PC);
+`endif
+
+    end
+
+    always_ff @(posedge clk) begin : pcu_ff
+        if (rst) begin
+            PCU_top <= INIT_PC[TOP_H:TOP_L];
+            PCU_tag <= INIT_PC[TAG_H:TAG_L];
+            PCU_idx <= INIT_PC[IDX_H:IDX_L];
+            PCU_off <= INIT_PC[OFF_H:OFF_L];
+`ifdef SIMU
+            PCU_cntr <= '0;
+`endif
+        end
+        else if (flush) begin
+            PCU_top <= XIU_OUT_data.flush_PC[TOP_H:TOP_L];
+            PCU_tag <= XIU_OUT_data.flush_PC[TAG_H:TAG_L];
+            PCU_idx <= XIU_OUT_data.flush_PC[IDX_H:IDX_L];
+            PCU_off <= XIU_OUT_data.flush_PC[OFF_H:OFF_L];
+`ifdef SIMU
+            PCU_cntr <= XIU_OUT_data.Commit.cntr;
+`endif
+        end
+        else if (out_shake) begin
+            PCU_top <= nxt_PC[TOP_H:TOP_L];
+            PCU_tag <= nxt_PC[TAG_H:TAG_L];
+            PCU_idx <= nxt_PC[IDX_H:IDX_L];
+            PCU_off <= nxt_PC[OFF_H:OFF_L];
+`ifdef SIMU
+            PCU_cntr <= PCU_cntr + 1'b1;
+`endif
+        end
+    end
+
+    always_ff @(posedge clk) begin : icu_ff
+        if (rst) begin
+            ICU_state <= RUNNING;
+            ICU_valid <= '0;
+        end
+        else begin
+            unique case (ICU_state)
+                RUNNING: begin
+                    ICU_top <= PCU_top;
+                    ICU_tag <= PCU_tag;
+                    ICU_idx <= PCU_idx;
+                    if (!hit && !flush) begin
+                        ICU_state <= FILLING;
+
+                        if (!hit_top) begin
+                            ICU_valid <= '0;
+                        end
+                    end
+                end
+
+                FILLING: begin
+                    ICU_valid[ICU_idx]  <= 1'b1;
+                    ICU_idxtag[ICU_idx] <= ICU_tag;
+                    if (rsp_end) begin
+                        ICU_state <= RUNNING;
+                    end
+                end
+            endcase
+        end
+    end
+
+
+    //==========================================================================
+    // SKD
+    //==========================================================================
+
+    IFU_RFU_t reg_IFU_RFU;
+    logic     reg_IFU_RFU_valid;
+    IFU_RFU_t skd_IFU_RFU;
+    logic     skd_IFU_RFU_valid;
+
+    always_comb begin : ifu_rfu_skd_comb
+        res_RRU_IFU_ready = !flush && !skd_IFU_RFU_valid;
+        IFU_RRU_valid     = !rst && !flush && reg_IFU_RFU_valid;
+        IFU_RRU_data      = reg_IFU_RFU;
+    end
+
+    always_ff @(posedge clk) begin : ifu_rfu_skd_ff
+        if (rst || flush) begin
+            reg_IFU_RFU_valid <= 1'b0;
+            skd_IFU_RFU_valid <= 1'b0;
+        end
+        else begin
+            if (!reg_IFU_RFU_valid || RRU_IFU_ready) begin
+                reg_IFU_RFU_valid <= skd_IFU_RFU_valid ? 1'b1 : res_IFU_RRU_valid;
+                reg_IFU_RFU       <= skd_IFU_RFU_valid ? skd_IFU_RFU : res_IFU_RRU_data;
+            end
+
+            if (reg_IFU_RFU_valid && !skd_IFU_RFU_valid && !RRU_IFU_ready) begin
+                skd_IFU_RFU_valid <= res_IFU_RRU_valid;
+                skd_IFU_RFU       <= res_IFU_RRU_data;
+            end
+            else if ((!reg_IFU_RFU_valid || RRU_IFU_ready) && skd_IFU_RFU_valid) begin
+                skd_IFU_RFU_valid <= 1'b0;
+            end
+        end
+    end
+
+endmodule
