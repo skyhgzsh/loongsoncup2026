@@ -150,6 +150,7 @@ package CFG;
         KonataISU,
         KonataSKD_ISU_ALU,
         KonataALU,
+        KonataSKD_ALU_WBU,
         KonataREG_ALU_WBU,
         KonataSKD_ISU_MUL,
         KonataMUL0,
@@ -162,7 +163,6 @@ package CFG;
         KonataEXT,
         KonataURT,
         KonataREG_LSU_WBU,
-        KonataSKD_WBU_ISU,
         KonataWBU
     } KonataStage_t;
 

@@ -86,11 +86,11 @@ fpga/、*/build/           本地实现、编译和仿真生成物，禁止提�
 日志。普通单拍单元采用 `U + 模块字`：IFU=`F`、ISU=`S`、
 ALU=`A`、MUL=`M`、LSU=`L`、BSE=`B`、EXT=`E`、URT=`U`、WBU=`W`，
 对应 `UF/US/UA/UL/UB/UE/UU`，多拍乘法使用 `UM0/UM1/UM2`。skid 阶段采用
-`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SSL/SWS`；功能单元到 WBU
-之间不再插入 skid buffer，直接记录 `RAW/RMW/RLW` register 阶段。
-FU 到 WBU 的普通 register 采用 `R + 源模块字 + W`，即 `RAW/RMW/RLW`；
-WBU 到 ISU 的完成点使用 `UW`。如果同一拍同时观察到 `UW` 和对应的 `R*W`，
-汇总器按阶段优先级保留 `UW`，因此日志中的 `UW` 覆盖该拍的 register 阶段：
+`S + 源模块字 + 目的模块字`，当前为 `SFS/SSA/SSM/SSL/SAW`；ALU 输出到 WBU
+经过 `u_skd_alu_wbu`，其 skid 项记为 `SAW`，reg 项记为 `RAW`；MUL/LSU 仍直连
+WBU，分别记录 `RMW/RLW` register 阶段。WBU 到 ISU 无 SKD，WBU 的完成点使用
+`UW`。如果同一拍同时观察到 `UW` 和对应的 `R*W`，汇总器按阶段优先级保留
+`UW`，因此日志中的 `UW` 覆盖该拍的 register 阶段：
 
 - `I`/`L type=0` 使用 IFU 的 PC、原始指令和预测 NPC 建立操作；
 - IFU、ISU、ALU、MUL、LSU、BSE/EXT/URT、WBU 及所有额外 skid 项均可形成上述阶段；

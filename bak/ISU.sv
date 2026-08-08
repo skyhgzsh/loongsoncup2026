@@ -127,9 +127,9 @@ module ISU (
         WBU_rd    = WBU_ISU_data.gr;
         WBU_data  = WBU_ISU_data.data;
 
-        // WBU is now one registered stage away from ISU.  Forward its
-        // completion directly into the operand and scoreboard checks so the
-        // extra cycle does not create a false RAW/WAW stall.
+        // WBU's completion is combinational into ISU (no register between
+        // WBU and ISU).  Forward it directly into the operand and scoreboard
+        // checks so the bypass resolves RAW/WAW on the same cycle.
         WBU_bypass_rs1 = WBU_valid && WBU_rd == rs1;
         WBU_bypass_rs2 = WBU_valid && WBU_rd == rs2;
         WBU_bypass_rd  = WBU_valid && WBU_rd == rd;

@@ -165,6 +165,7 @@ module KonataTrace (
             KonataISU:             stage_name = "US";
             KonataSKD_ISU_ALU:     stage_name = "SSA";
             KonataALU:             stage_name = "UA";
+            KonataSKD_ALU_WBU:     stage_name = "SAW";
             KonataREG_ALU_WBU:     stage_name = "RAW";
             KonataSKD_ISU_MUL:     stage_name = "SSM";
             KonataMUL0:            stage_name = "UM0";
@@ -177,7 +178,6 @@ module KonataTrace (
             KonataEXT:             stage_name = "UE";
             KonataURT:             stage_name = "UU";
             KonataREG_LSU_WBU:     stage_name = "RLW";
-            KonataSKD_WBU_ISU:     stage_name = "SWS";
             KonataWBU:             stage_name = "UW";
             default:               stage_name = "";
         endcase

@@ -90,6 +90,9 @@ module CPU (
     logic     alu_wbu_raw_valid;
     WBU_t     alu_wbu_raw_data;
     logic     alu_wbu_raw_ready;
+    logic     alu_wbu_valid;
+    WBU_t     alu_wbu_data;
+    logic     alu_wbu_ready;
 `ifdef SIMU
     logic    alu_trace_valid;
     Commit_t alu_trace_commit;
@@ -107,14 +110,11 @@ module CPU (
 
     logic wbu_isu_valid;
     WBU_t wbu_isu_data;
-    logic wbu_isu_raw_valid;
-    WBU_t wbu_isu_raw_data;
-    logic wbu_isu_raw_ready;
     logic isu_wbu_ready;
 
 `ifdef SIMU
-    logic    wbu_isu_skd_valid;
-    WBU_t    wbu_isu_skd_data;
+    logic    alu_wbu_skd_valid;
+    WBU_t    alu_wbu_skd_data;
     logic    lsu_commit_valid_bse;
     Commit_t lsu_commit_bse;
     logic    lsu_commit_valid_ext;
@@ -285,6 +285,24 @@ module CPU (
     );
 
     SKD #(
+        .T(WBU_t)
+    ) u_skd_alu_wbu (
+        .clk,
+        .rst,
+        .flu            (1'b0),
+        .in_valid       (alu_wbu_raw_valid),
+        .in_data        (alu_wbu_raw_data),
+        .in_ready       (alu_wbu_raw_ready),
+        .out_valid      (alu_wbu_valid),
+        .out_data       (alu_wbu_data),
+        .out_ready      (alu_wbu_ready)
+`ifdef SIMU,
+        .trace_skd_valid(alu_wbu_skd_valid),
+        .trace_skd_data (alu_wbu_skd_data)
+`endif
+    );
+
+    SKD #(
         .T(ISU_MUL_t)
     ) u_skd_isu_mul (
         .clk,
@@ -326,30 +344,12 @@ module CPU (
         .MUL_WBU_valid(mul_wbu_raw_valid),
         .MUL_WBU_data (mul_wbu_raw_data),
         .WBU_MUL_ready(mul_wbu_raw_ready),
-        .ALU_WBU_valid(alu_wbu_raw_valid),
-        .ALU_WBU_data (alu_wbu_raw_data),
-        .WBU_ALU_ready(alu_wbu_raw_ready),
-        .WBU_ISU_ready(wbu_isu_raw_ready),
-        .WBU_ISU_valid(wbu_isu_raw_valid),
-        .WBU_ISU_data (wbu_isu_raw_data)
-    );
-
-    SKD #(
-        .T(WBU_t)
-    ) u_skd_wbu_isu (
-        .clk,
-        .rst,
-        .flu            (1'b0),
-        .in_valid       (wbu_isu_raw_valid),
-        .in_data        (wbu_isu_raw_data),
-        .in_ready       (wbu_isu_raw_ready),
-`ifdef SIMU
-        .trace_skd_valid(wbu_isu_skd_valid),
-        .trace_skd_data (wbu_isu_skd_data),
-`endif
-        .out_valid      (wbu_isu_valid),
-        .out_data       (wbu_isu_data),
-        .out_ready      (isu_wbu_ready)
+        .ALU_WBU_valid(alu_wbu_valid),
+        .ALU_WBU_data (alu_wbu_data),
+        .WBU_ALU_ready(alu_wbu_ready),
+        .WBU_ISU_ready(isu_wbu_ready),
+        .WBU_ISU_valid(wbu_isu_valid),
+        .WBU_ISU_data (wbu_isu_data)
     );
 
     LSU u_LSU (
@@ -460,12 +460,10 @@ module CPU (
         konata_lanes[12] = '{trace_ext_valid, KonataEXT, trace_ext_commit};
         konata_lanes[13] = '{trace_urt_valid, KonataURT, trace_urt_commit};
 
-        konata_lanes[14] = '{alu_wbu_raw_valid, KonataREG_ALU_WBU, alu_wbu_raw_data.Commit};
+        konata_lanes[14] = '{alu_wbu_valid, KonataREG_ALU_WBU, alu_wbu_data.Commit};
         konata_lanes[15] = '{mul_wbu_raw_valid, KonataREG_MUL_WBU, mul_wbu_raw_data.Commit};
         konata_lanes[16] = '{lsu_wbu_raw_valid, KonataREG_LSU_WBU, lsu_wbu_raw_data.Commit};
-        // WBU's architectural output is distinct from the three FU-to-WBU
-        // register entries above.  Keep it visible as the UW stage.
-        konata_lanes[17] = '{wbu_isu_skd_valid, KonataSKD_WBU_ISU, wbu_isu_skd_data.Commit};
+        konata_lanes[17] = '{alu_wbu_skd_valid, KonataSKD_ALU_WBU, alu_wbu_skd_data.Commit};
         konata_lanes[18] = '{wbu_isu_valid, KonataWBU, wbu_isu_data.Commit};
     end
 `endif
