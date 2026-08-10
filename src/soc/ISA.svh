@@ -129,6 +129,7 @@ package ISA;
 
     typedef enum logic [2:0] {
         BjuBeq = 3'b000,
+        BjuLnk = 3'b010,
         BjuJrl = 3'b100
     } OpBju_t;
 
@@ -256,32 +257,32 @@ package ISA;
 
     typedef enum logic [1:0] {
         S2_Rs2,
-        S2_4,
         S2_ImmL,
         S2_ImmH
     } src2_t;
 
+    // Op-field decode (src types, Fu, OpSub, imm) -- computed in RAU.
     typedef struct packed {
-        PC_t         PC;
-        agr_t        rs1;
-        agr_t        rs2;
-        agr_t        rd;
         src1_t       src1_type;
         src2_t       src2_type;
         Fu_t         Fu;
         logic [2:0]  OpSub;
         logic [20:0] imm;
-    } decode_t;
+    } inst_op_dec_t;
 
+    // Pre-decode in IFU: register indices and NPC prediction only.
     typedef struct packed {
-        decode_t decode;
-        PC_t     NPC;
-    } inst_dec_t;
+        PC_t   PC;
+        agr_t  rs1;
+        agr_t  rs2;
+        agr_t  rd;
+        PC_t   NPC;
+        inst_t inst;
+    } inst_pre_dec_t;
 
-    function automatic inst_dec_t inst_decode(input inst_t inst, PC_t PC);
-        decode_t   decode;
-        PC_t       NPC;
-        inst_dec_t inst_dec;
+    function automatic inst_pre_dec_t inst_pre_decode(input inst_t inst, PC_t PC);
+        inst_pre_dec_t pre;
+        PC_t           NPC;
 
         agr_t ri = inst[4:0];
         agr_t rj = inst[9:5];
@@ -291,100 +292,124 @@ package ISA;
         PC_t BPC = {PC[22:17] + {{5{inst[26]}}, inst[25]}, inst[24:15], inst[4:0]};
         PC_t CPC = {inst[9:5], inst[25], inst[24:10]};
 
-        decode.PC        = PC;
-        decode.rs1       = rj;
-        decode.rs2       = 0;
-        decode.rd        = ri;
-        decode.src1_type = S1_Rs1;
-        decode.src2_type = S2_Rs2;
-        decode.Fu        = FuBju;
-        decode.OpSub     = inst[24:22];
-        decode.imm       = {{9{inst[21]}}, inst[21:10]};
-        NPC              = APC;
+        pre.PC   = PC;
+        pre.rs1  = rj;
+        pre.rs2  = 0;
+        pre.rd   = ri;
+        pre.inst = inst;
+        NPC      = APC;
+
+        unique case (Cate_t'(inst[28:25])) inside
+            AluReg, LudMul: begin
+                pre.rs2 = rk;
+            end
+            AluImm: begin
+            end
+            LduStu: begin
+                if (inst[24]) begin  // store
+                    pre.rd  = 0;
+                    pre.rs2 = rk;
+                end
+            end
+            JpILk0, JpILk1: begin  // B/BL
+                pre.rs1 = 0;
+                NPC     = CPC;
+            end
+            JpRLk0, JpRLk1: begin  // JIRL
+            end
+            BeqKp0, BeqAd1, BeqSb1: begin  // BEQ
+                pre.rd  = 0;
+                pre.rs2 = rk;
+            end
+            BneKp0, BneAd1, BneSb1: begin  // BNE
+                pre.rd  = 0;
+                pre.rs2 = rk;
+                NPC     = BPC;
+            end
+            LoadHi, PcAdHi: begin
+                pre.rs1 = 0;
+            end
+        endcase
+
+        pre.NPC = NPC;
+        return pre;
+    endfunction
+
+    function automatic inst_op_dec_t inst_op_decode(input inst_t inst, PC_t PC);
+        inst_op_dec_t op;
+        agr_t         ri = inst[4:0];
+        agr_t         rk = inst[14:10];
+
+        op.src1_type = S1_Rs1;
+        op.src2_type = S2_Rs2;
+        op.Fu        = FuBju;
+        op.OpSub     = inst[24:22];
+        op.imm       = {{9{inst[21]}}, inst[21:10]};
 
         unique case (Cate_t'(inst[28:25])) inside
             AluReg: begin
-                decode.rs2       = rk;
-                decode.src1_type = S1_Rs1;
-                decode.src2_type = S2_Rs2;
-                decode.Fu        = FuAlu;
+                op.src1_type = S1_Rs1;
+                op.src2_type = S2_Rs2;
+                op.Fu        = FuAlu;
             end
             AluImm: begin
-                decode.src1_type = S1_Rs1;
-                decode.src2_type = S2_ImmL;
-                decode.Fu        = FuAlu;
-                unique0 case (OpAlu_t'(decode.OpSub)) inside
-                    AluAnd, AluBor, AluXor: decode.imm = {9'b0, inst[21:10]};
+                op.src1_type = S1_Rs1;
+                op.src2_type = S2_ImmL;
+                op.Fu        = FuAlu;
+                unique0 case (OpAlu_t'(op.OpSub)) inside
+                    AluAnd, AluBor, AluXor: op.imm = {9'b0, inst[21:10]};
                     default:                ;
                 endcase
             end
             LduStu: begin
-                decode.Fu = FuLsu;
+                op.Fu = FuLsu;
                 if (inst[24]) begin  // store
-                    decode.rd  = 0;
-                    decode.rs2 = rk;
-                    decode.imm = {{9{inst[21]}}, inst[21:15], ri};
+                    op.imm = {{9{inst[21]}}, inst[21:15], ri};
                 end
             end
             LudMul: begin
-                decode.rs2 = rk;
-                decode.Fu  = FuMul;
+                op.Fu = FuMul;
             end
             JpILk0, JpILk1: begin  // B/BL
-                decode.rs1       = 0;
-                decode.src1_type = S1_PC;
-                decode.src2_type = S2_4;
-                decode.Fu        = FuAlu;
-                decode.OpSub     = AluAdd;
-                NPC              = CPC;
+                op.src1_type = S1_Rs1;
+                op.src2_type = S2_Rs2;
+                op.Fu        = FuBju;
+                op.OpSub     = BjuLnk;
             end
             JpRLk0, JpRLk1: begin  // JIRL
-                decode.src1_type = S1_PC;
-                decode.src2_type = S2_4;
-                decode.Fu        = FuBju;
-                decode.OpSub     = BjuJrl;
-                decode.imm       = {{6{inst[25]}}, inst[24:10]};
+                op.src1_type = S1_Rs1;
+                op.src2_type = S2_ImmL;
+                op.Fu        = FuBju;
+                op.OpSub     = BjuJrl;
+                op.imm       = {{6{inst[25]}}, inst[24:10]};
             end
             BeqKp0, BeqAd1, BeqSb1: begin  // BEQ
-                decode.rd    = 0;
-                decode.rs2   = rk;
-                decode.Fu    = FuBju;
-                decode.OpSub = BjuBeq;
-                decode.imm   = {{5{inst[26]}}, inst[25], inst[24:15], inst[4:0]};
+                op.Fu    = FuBju;
+                op.OpSub = BjuBeq;
+                op.imm   = {{5{inst[26]}}, inst[25], inst[24:15], inst[4:0]};
             end
             BneKp0, BneAd1, BneSb1: begin
-                decode.rd    = 0;
-                decode.rs2   = rk;
-                decode.Fu    = FuBju;
-                decode.OpSub = BjuBeq;
-                // BNE is predicted taken.  On equality, redirect back to the
-                // sequential PC.  Keep the low-part addition explicitly at
-                // PC_t width so the carry into PC[17] is retained.
-                decode.imm   = PC_t'({6'b0, PC[16:2]}) + PC_t'(1);
-                NPC          = BPC;
+                op.Fu    = FuBju;
+                op.OpSub = BjuBeq;
+                op.imm   = PC_t'({6'b0, PC[16:2]}) + PC_t'(1);
             end
             LoadHi: begin
-                decode.rs1       = 0;
-                decode.src1_type = S1_Rs1;
-                decode.src2_type = S2_ImmH;
-                decode.Fu        = FuAlu;
-                decode.OpSub     = AluAdd;
-                decode.imm       = {1'b0, inst[24:5]};
+                op.src1_type = S1_Rs1;
+                op.src2_type = S2_ImmH;
+                op.Fu        = FuAlu;
+                op.OpSub     = AluAdd;
+                op.imm       = {1'b0, inst[24:5]};
             end
             PcAdHi: begin
-                decode.rs1       = 0;
-                decode.src1_type = S1_PC;
-                decode.src2_type = S2_ImmH;
-                decode.Fu        = FuAlu;
-                decode.OpSub     = AluAdd;
-                decode.imm       = {1'b0, inst[24:5]};
+                op.src1_type = S1_PC;
+                op.src2_type = S2_ImmH;
+                op.Fu        = FuAlu;
+                op.OpSub     = AluAdd;
+                op.imm       = {1'b0, inst[24:5]};
             end
         endcase
 
-        inst_dec.decode = decode;
-        inst_dec.NPC    = NPC;
-
-        return inst_dec;
+        return op;
     endfunction
 
 endpackage

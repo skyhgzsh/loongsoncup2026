@@ -114,6 +114,11 @@ module IFU (
         IFU_RAM_valid     = !rst && ICU_state == FILLING && !req_end;
         IFU_RAM_data.addr = {ICU_top[21:10], ICU_tag, ICU_idx, req_off};
 
+`ifdef SIMU
+        IFU_RAM_data.Commit    = '0;
+        IFU_RAM_data.Commit.PC = pc_ext({ICU_top, ICU_tag, ICU_idx, req_off});
+`endif
+
         IFU_BSE_valid = IFU_RAM_valid && ICU_top[22] == BSE_DOM[22];
         IFU_EXT_valid = IFU_RAM_valid && ICU_top[22] == EXT_DOM[22];
         IFU_BSE_data  = IFU_RAM_data;
@@ -205,8 +210,8 @@ module IFU (
     logic out_shake;
     PC_t  nxt_PC;
 
-    inst_t     ICU_inst_out;
-    inst_dec_t ICU_inst_dec;
+    inst_t         ICU_inst_out;
+    inst_pre_dec_t ICU_inst_dec;
 
     logic     res_IFU_RRU_valid;
     IFU_RFU_t res_IFU_RRU_data;
@@ -221,14 +226,18 @@ module IFU (
         hit        = hit_top && hit_idxtag && hit_valid;
 
         ICU_inst_out = ICU_inst[{PCU_idx, PCU_off}];
-        ICU_inst_dec = inst_decode(ICU_inst_out, {PCU_top, PCU_tag, PCU_idx, PCU_off});
+        ICU_inst_dec = inst_pre_decode(ICU_inst_out, {PCU_top, PCU_tag, PCU_idx, PCU_off});
 
         flush = XIU_OUT_valid && XIU_OUT_data.flush_valid;
 
         res_IFU_RRU_valid = !rst && !flush && ICU_state == RUNNING && hit;
 
-        nxt_PC                  = ICU_inst_dec.NPC;
-        res_IFU_RRU_data.decode = ICU_inst_dec.decode;
+        nxt_PC                = ICU_inst_dec.NPC;
+        res_IFU_RRU_data.PC   = ICU_inst_dec.PC;
+        res_IFU_RRU_data.rs1  = ICU_inst_dec.rs1;
+        res_IFU_RRU_data.rs2  = ICU_inst_dec.rs2;
+        res_IFU_RRU_data.rd   = ICU_inst_dec.rd;
+        res_IFU_RRU_data.inst = ICU_inst_dec.inst;
 
         out_shake = res_IFU_RRU_valid && res_RRU_IFU_ready;
 
