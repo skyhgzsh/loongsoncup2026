@@ -1,9 +1,11 @@
 # Generate the clk_wiz IP used by src/soc/thinpad_top.sv.
 # Usage:
-#   vivado -mode batch -source generate_clk_boost.tcl -tclargs <FREQ_MHZ>
+#   vivado -mode batch -source generate_clk_boost.tcl -tclargs <FREQ_MHZ> [OUTPUT_ROOT]
+# OUTPUT_ROOT defaults to the repository root; when given, the IP is written
+# to <OUTPUT_ROOT>/src/soc/xilinx_ip/clk_boost (isolated build directories).
 
-if {$argc != 1} {
-    puts stderr "Usage: vivado -mode batch -source generate_clk_boost.tcl -tclargs <FREQ_MHZ>"
+if {$argc < 1 || $argc > 2} {
+    puts stderr "Usage: vivado -mode batch -source generate_clk_boost.tcl -tclargs <FREQ_MHZ> \[OUTPUT_ROOT\]"
     exit 2
 }
 
@@ -16,7 +18,11 @@ if {![string is double -strict $freq_mhz] || [expr {$freq_mhz <= 0.0}]} {
 # same value with a different number of trailing zeroes).
 set freq_mhz [format "%.6f" $freq_mhz]
 
-set repo_root [file normalize [file join [file dirname [info script]] .. ..]]
+if {$argc == 2} {
+    set repo_root [file normalize [lindex $argv 1]]
+} else {
+    set repo_root [file normalize [file join [file dirname [info script]] .. ..]]
+}
 set ip_root [file join $repo_root src soc xilinx_ip]
 set ip_dir  [file join $ip_root clk_boost]
 # Generate in a private staging directory first.  `create_ip` may leave

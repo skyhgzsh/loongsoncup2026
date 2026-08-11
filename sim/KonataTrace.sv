@@ -158,28 +158,32 @@ module KonataTrace (
 
     function automatic string stage_name(input KonataStage_t stage);
         case (stage)
-            // U + module identifies ordinary units; only multi-cycle units
-            // append a cycle. S/R + source + destination identify buffers.
-            KonataIFU:             stage_name = "UF";
-            KonataSKD_IFU_ISU:     stage_name = "SFS";
-            KonataISU:             stage_name = "US";
-            KonataSKD_ISU_ALU:     stage_name = "SSA";
-            KonataALU:             stage_name = "UA";
-            KonataSKD_ALU_WBU:     stage_name = "SAW";
-            KonataREG_ALU_WBU:     stage_name = "RAW";
-            KonataSKD_ISU_MUL:     stage_name = "SSM";
-            KonataMUL0:            stage_name = "UM0";
-            KonataMUL1:            stage_name = "UM1";
-            KonataMUL2:            stage_name = "UM2";
-            KonataREG_MUL_WBU:     stage_name = "RMW";
-            KonataSKD_ISU_LSU:     stage_name = "SSL";
-            KonataLSU:             stage_name = "UL";
-            KonataBSE:             stage_name = "UB";
-            KonataEXT:             stage_name = "UE";
-            KonataURT:             stage_name = "UU";
-            KonataREG_LSU_WBU:     stage_name = "RLW";
-            KonataWBU:             stage_name = "UW";
-            default:               stage_name = "";
+            KonataIFU:         stage_name = "UF";
+            KonataIFU_SKD:     stage_name = "SFR";
+            KonataRAU:         stage_name = "UR";
+            KonataRAU_SKD:     stage_name = "SRR";
+            KonataRFU:         stage_name = "URF";
+            KonataRFU_SKD:     stage_name = "SRF";
+            KonataBPU:         stage_name = "UP";
+            KonataBPU_SKD:     stage_name = "SPP";
+            KonataIXU:         stage_name = "UX";
+            KonataALU_WBU_SKD: stage_name = "SAW";
+            KonataALU_WBU:     stage_name = "RAW";
+            KonataMUL0:        stage_name = "UM0";
+            KonataMUL1:        stage_name = "UM1";
+            KonataMUL2:        stage_name = "UM2";
+            KonataMUL_WBU:     stage_name = "RMW";
+            KonataLSU:         stage_name = "UL";
+            KonataLSU_RSP:     stage_name = "RLW";
+            KonataBSE_REQ:     stage_name = "UB";
+            KonataBSE_RSP:     stage_name = "RBW";
+            KonataEXT_REQ:     stage_name = "UE";
+            KonataEXT_RSP:     stage_name = "REW";
+            KonataURT_REQ:     stage_name = "UU";
+            KonataURT_RSP:     stage_name = "RUW";
+            KonataWBU_SKD:     stage_name = "SWW";
+            KonataWBU:         stage_name = "UW";
+            default:           stage_name = "";
         endcase
     endfunction
 

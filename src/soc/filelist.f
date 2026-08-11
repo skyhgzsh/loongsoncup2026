@@ -1,6 +1,15 @@
 IFU.sv
 RRU.sv
-TST.sv
+XIU.sv
+MUL.sv
+LSU.sv
+RAM.sv
+BSE.sv
+EXT.sv
+URT.sv
+async.v
+CPU.sv
+thinpad_top.v
 CFG.svh
 ISA.svh
 BUS.svh

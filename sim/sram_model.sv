@@ -72,10 +72,16 @@ module sim_board_sram_model #(
 
     data_t mem [0:WORDS-1];
 
-    assign data = !ce_n && !oe_n && we_n ? mem[addr] : 32'bz;
+    assign data = (ce_n === 1'b0 && oe_n === 1'b0 && we_n === 1'b1) ? mem[addr] : 32'bz;
 
     always_ff @(posedge clk) begin
-        if (!ce_n && !we_n) begin
+        // Only sample a real write: the controls must be known-low.  During
+        // the very first edge after power-up they are X in some simulators,
+        // which would otherwise clobber the preloaded image.
+        if (ce_n === 1'b0 && we_n === 1'b0) begin
+            if (addr == 20'h0) begin
+                $display("[MEM] WRITE addr0 data=%08x at %0t", data, $time);
+            end
             if (!be_n[0]) mem[addr][7:0]   <= data[7:0];
             if (!be_n[1]) mem[addr][15:8]  <= data[15:8];
             if (!be_n[2]) mem[addr][23:16] <= data[23:16];

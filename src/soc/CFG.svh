@@ -154,28 +154,35 @@ package CFG;
     } Commit_t;
 
     // One sampled instruction location in the simulation-only pipeline trace.
-    // SKD reg entries are represented by their downstream stage; only the
-    // extra skid entry gets a separate *_SKD stage.
+    // Every registered pipeline slot is exposed: each two-entry elastic
+    // buffer contributes its reg (the stage itself) and its extra skid slot
+    // (*_SKD), and every multi-cycle unit exposes its internal stages.
     typedef enum logic [4:0] {
         KonataNone,
         KonataIFU,
-        KonataSKD_IFU_ISU,
-        KonataISU,
-        KonataSKD_ISU_ALU,
-        KonataALU,
-        KonataSKD_ALU_WBU,
-        KonataREG_ALU_WBU,
-        KonataSKD_ISU_MUL,
+        KonataIFU_SKD,
+        KonataRAU,
+        KonataRAU_SKD,
+        KonataRFU,
+        KonataRFU_SKD,
+        KonataBPU,
+        KonataBPU_SKD,
+        KonataIXU,
+        KonataALU_WBU_SKD,
+        KonataALU_WBU,
         KonataMUL0,
         KonataMUL1,
         KonataMUL2,
-        KonataREG_MUL_WBU,
-        KonataSKD_ISU_LSU,
+        KonataMUL_WBU,
         KonataLSU,
-        KonataBSE,
-        KonataEXT,
-        KonataURT,
-        KonataREG_LSU_WBU,
+        KonataLSU_RSP,
+        KonataBSE_REQ,
+        KonataBSE_RSP,
+        KonataEXT_REQ,
+        KonataEXT_RSP,
+        KonataURT_REQ,
+        KonataURT_RSP,
+        KonataWBU_SKD,
         KonataWBU
     } KonataStage_t;
 
@@ -185,7 +192,7 @@ package CFG;
         Commit_t      Commit;
     } KonataLane_t;
 
-    localparam int KONATA_LANE_COUNT = 19;
+    localparam int KONATA_LANE_COUNT = 32;
 `endif
 
 endpackage

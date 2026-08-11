@@ -161,7 +161,6 @@ set_property SLEW FAST [get_ports -quiet {
     ext_ram_data[*]
 }]
 
-
 # Board I/O datapath budgets relative to the 200 MHz SoC clock.
 # clk_50M is the reference clock input and is intentionally excluded here.
 set soc_clk [get_clocks -quiet clk_out1_clk_boost]

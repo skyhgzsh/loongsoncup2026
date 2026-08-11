@@ -1,0 +1,255 @@
+`include "CFG.svh"
+`include "BUS.svh"
+
+import CFG::*;
+import BUS::*;
+
+// 16550-compatible subset UART built on the async_transmitter / async_receiver
+// cores from async.v.  This module only owns the register map, the LSU
+// handshake and the byte-level buffering; the serial bit stream, baud-rate
+// generation and Rx oversampling live in async.v.
+//
+// Register map (+0 DATA, +1 DLH, +2 FCR, +3 LCR, +4 MCR, +5 STATUS):
+//   +0 write  : start a TX frame when DLAB=0 and the transmitter is armed;
+//               otherwise (DLAB=1) it is the DLL divisor write.
+//   +0 read   : return the last received byte (sign extended) and clear RX_READY.
+//   +3 write  : LCR.  Writing 0x03 arms the transmitter (tx_en) and clears
+//               DLAB; until that point txd stays idle high and DATA writes
+//               are ignored.
+//   +5 read   : bit0 RX_READY, bit5 TX_READY, bit6 TX_EMPTY.
+module URT (
+    input logic clk,
+    input logic rst,
+
+`ifdef SIMU
+    output logic    trace_isu_valid,
+    output logic    trace_store_done,
+    output Commit_t trace_commit,
+    output logic    trace_rsp_valid,
+    output Commit_t trace_rsp_commit,
+`endif
+
+    input  logic     XIU_URT_valid,
+    input  XIU_LSU_t XIU_URT_data,
+    output logic     URT_XIU_ready,
+    output logic     URT_XIU_valid,
+    output WBU_t     URT_XIU_data,
+    input  logic     XIU_URT_ready,
+
+    output logic txd,
+    input  wire  rxd
+);
+
+    (* iob = "true" *)logic rxd_d;
+    (* iob = "true" *)logic txd_q;
+
+    logic [7:0] lcr;
+    logic       dlab;
+    logic       tx_en;
+
+    logic       tx_pend_valid;
+    logic [7:0] tx_pend_data;
+    logic [7:0] tx_data;
+    logic       tx_start;
+    logic       tx_busy_d;
+
+    logic       rx_dready_q;
+    logic [7:0] rx_data;
+    logic       rx_ready;
+
+    data_t status;
+
+    logic        req_state;
+    logic        rsp_pend;
+    pgr_t        rsp_prd;
+    pgr_t        rsp_old_wd;
+    logic  [5:0] rsp_off;
+    data_t       rsp_data;
+`ifdef SIMU
+    Commit_t rsp_Commit;
+`endif
+    logic       req_taken;
+    logic       req_is_write;
+    logic [5:0] req_off;
+    logic [7:0] req_wdata;
+    logic       tx_load;
+    logic       rx_clear;
+
+    logic       tx_serial;
+    logic       tx_busy;
+    logic       rx_dready;
+    logic [7:0] rx_byte;
+
+    async_transmitter #(
+        .ClkFrequency(CLK_FREQ),
+        .Baud        (UART_BAUD)
+    ) u_tx (
+        .clk      (clk),
+        .TxD_start(tx_start),
+        .TxD_data (tx_data),
+        .TxD      (tx_serial),
+        .TxD_busy (tx_busy)
+    );
+
+    async_receiver #(
+        .ClkFrequency(CLK_FREQ),
+        .Baud        (UART_BAUD)
+    ) u_rx (
+        .clk           (clk),
+        .RxD           (rxd_d),
+        .RxD_data_ready(rx_dready),
+        .RxD_clear     (rx_dready_q),
+        .RxD_data      (rx_byte)
+    );
+
+    assign req_is_write = XIU_URT_data.op[2];
+    assign req_off      = XIU_URT_data.addr[5:0];
+    assign req_wdata    = XIU_URT_data.data[7:0];
+
+    assign URT_XIU_ready = !rst && !req_state;
+    assign req_taken     = XIU_URT_valid && URT_XIU_ready;
+    assign tx_load       = req_taken && req_is_write && req_off == UART_DATA_OFFS[5:0] && !dlab && tx_en;
+    assign rx_clear      = req_taken && !req_is_write && req_off == UART_DATA_OFFS[5:0];
+
+    assign dlab = lcr[7];
+    assign txd  = txd_q;
+
+    always_comb begin
+        status    = '0;
+        status[0] = rx_ready;
+        status[5] = !tx_busy && !tx_pend_valid;
+        status[6] = 1'b1;
+    end
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            txd_q <= 1'b1;
+            rxd_d <= 1'b1;
+        end
+        else begin
+            txd_q <= tx_serial;
+            rxd_d <= rxd;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            tx_pend_valid <= 1'b0;
+            tx_pend_data  <= '0;
+            tx_data       <= '0;
+            tx_start      <= 1'b0;
+            tx_busy_d     <= 1'b0;
+        end
+        else begin
+            tx_busy_d <= tx_busy;
+
+            if (tx_load) begin
+                tx_pend_valid <= 1'b1;
+                tx_pend_data  <= req_wdata;
+            end
+
+            if (tx_pend_valid && !tx_busy && !tx_start) begin
+                tx_data       <= tx_pend_data;
+                tx_start      <= 1'b1;
+                tx_pend_valid <= 1'b0;
+            end
+            else if (tx_start) begin
+                tx_start <= 1'b0;
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            rx_dready_q <= 1'b0;
+            rx_data     <= '0;
+            rx_ready    <= 1'b0;
+        end
+        else begin
+            rx_dready_q <= rx_dready;
+
+            if (rx_dready && !rx_dready_q) begin
+                rx_data  <= rx_byte;
+                rx_ready <= 1'b1;
+            end
+
+            if (rx_clear) begin
+                rx_ready <= 1'b0;
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            lcr       <= '0;
+            tx_en     <= 1'b0;
+            req_state <= 1'b0;
+            rsp_pend  <= 1'b0;
+            rsp_prd   <= '0;
+            rsp_old_wd <= '0;
+            rsp_off   <= '0;
+            rsp_data  <= '0;
+`ifdef SIMU
+            rsp_Commit <= '0;
+`endif
+        end
+        else begin
+            if (req_taken) begin
+                if (req_is_write) begin
+                    if (req_off == UART_CTRL_OFFS[5:0]) begin
+                        lcr <= req_wdata;
+                        if (req_wdata == 8'h03) begin
+                            tx_en <= 1'b1;
+                        end
+                    end
+                end
+                else begin
+                    rsp_pend    <= 1'b1;
+                    rsp_prd     <= XIU_URT_data.prd;
+                    rsp_old_wd  <= XIU_URT_data.old_wd;
+                    rsp_off     <= req_off;
+                    if (req_off == UART_DATA_OFFS[5:0]) begin
+                        rsp_data <= {{24{rx_data[7]}}, rx_data};
+                    end
+                    else begin
+                        rsp_data <= '0;
+                    end
+`ifdef SIMU
+                    rsp_Commit <= XIU_URT_data.Commit;
+`endif
+                end
+            end
+            else if (rsp_pend) begin
+                rsp_pend  <= 1'b0;
+                req_state <= 1'b1;
+            end
+            else if (req_state && XIU_URT_ready) begin
+                req_state <= 1'b0;
+            end
+        end
+    end
+
+    assign URT_XIU_valid     = req_state;
+    assign URT_XIU_data.prd  = rsp_prd;
+    assign URT_XIU_data.old_wd = rsp_old_wd;
+    assign URT_XIU_data.wdata = (rsp_off == UART_STAT_OFFS[5:0]) ? status : rsp_data;
+`ifdef SIMU
+    assign URT_XIU_data.Commit = rsp_Commit;
+
+    always_comb begin
+        trace_isu_valid  = !rst && req_taken;
+        trace_store_done = !rst && req_taken && req_is_write;
+        trace_commit     = XIU_URT_data.Commit;
+        trace_rsp_valid  = URT_XIU_valid;
+        trace_rsp_commit = rsp_Commit;
+    end
+`endif
+
+`ifdef SIMU
+    initial begin
+        rxd_d = 1'b1;
+        txd_q = 1'b1;
+    end
+`endif
+
+endmodule

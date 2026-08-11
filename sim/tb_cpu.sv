@@ -347,8 +347,10 @@ module cpu_tb;
             $display("[SIM] IFU PC=%08x a0=%08x a1=%08x a2=%08x marker=%08x",
                      pc_ext({dut.u_IFU.PCU_top, dut.u_IFU.PCU_tag,
                              dut.u_IFU.PCU_idx, dut.u_IFU.PCU_off}),
-                     dut.u_ISU.reg_GPR[4], dut.u_ISU.reg_GPR[5],
-                     dut.u_ISU.reg_GPR[6], u_ext_mem.mem[DONE_RAM_ADDR]);
+                     dut.u_RRU.RFU_PRF[dut.u_RRU.RAU_RAT[4]],
+                     dut.u_RRU.RFU_PRF[dut.u_RRU.RAU_RAT[5]],
+                     dut.u_RRU.RFU_PRF[dut.u_RRU.RAU_RAT[6]],
+                     u_ext_mem.mem[DONE_RAM_ADDR]);
         end
         @(negedge clk);
         if (commit_trace_fd != 0) $fclose(commit_trace_fd);

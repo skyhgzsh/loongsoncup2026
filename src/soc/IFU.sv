@@ -13,25 +13,22 @@ module IFU (
     input logic     XIU_OUT_valid,
     input XIU_OUT_t XIU_OUT_data,
 
-    output logic     IFU_BSE_valid,
-    output IFU_RAM_t IFU_BSE_data,
-    input  logic     BSE_IFU_ready,
+    output logic     IFU_LSU_valid,
+    output IFU_RAM_t IFU_LSU_data,
+    input  logic     LSU_IFU_ready,
 
-    output logic     IFU_EXT_valid,
-    output IFU_RAM_t IFU_EXT_data,
-    input  logic     EXT_IFU_ready,
-
-    input  logic     BSE_IFU_valid,
-    input  RAM_IFU_t BSE_IFU_data,
-    output logic     IFU_BSE_ready,
-
-    input  logic     EXT_IFU_valid,
-    input  RAM_IFU_t EXT_IFU_data,
-    output logic     IFU_EXT_ready,
+    input  logic     LSU_IFU_valid,
+    input  RAM_IFU_t LSU_IFU_data,
+    output logic     IFU_LSU_ready,
 
     output logic     IFU_RRU_valid,
     output IFU_RFU_t IFU_RRU_data,
-    input  logic     RRU_IFU_ready
+    input  logic     RRU_IFU_ready,
+
+    output logic     ifu_reg_valid,
+    output IFU_RFU_t ifu_reg_data,
+    output logic     ifu_skd_valid,
+    output IFU_RFU_t ifu_skd_data
 );
 
     //==========================================================================
@@ -89,7 +86,6 @@ module IFU (
     off_t req_off;
     logic req_end;
     off_t rsp_off;
-    off_t rsp_off_buf;
     logic rsp_end;
 
     logic [LinePerCash-1:0] ICU_valid;
@@ -112,19 +108,17 @@ module IFU (
 
     always_comb begin : ram_req_comb
         IFU_RAM_valid     = !rst && ICU_state == FILLING && !req_end;
-        IFU_RAM_data.addr = {ICU_top[21:10], ICU_tag, ICU_idx, req_off};
+        IFU_RAM_data.addr = {ICU_top, ICU_tag, ICU_idx, req_off};
 
 `ifdef SIMU
         IFU_RAM_data.Commit    = '0;
         IFU_RAM_data.Commit.PC = pc_ext({ICU_top, ICU_tag, ICU_idx, req_off});
 `endif
 
-        IFU_BSE_valid = IFU_RAM_valid && ICU_top[22] == BSE_DOM[22];
-        IFU_EXT_valid = IFU_RAM_valid && ICU_top[22] == EXT_DOM[22];
-        IFU_BSE_data  = IFU_RAM_data;
-        IFU_EXT_data  = IFU_RAM_data;
+        IFU_LSU_valid = IFU_RAM_valid;
+        IFU_LSU_data  = IFU_RAM_data;
 
-        RAM_IFU_ready = ICU_top[22] == BSE_DOM[22] ? BSE_IFU_ready : EXT_IFU_ready;
+        RAM_IFU_ready = LSU_IFU_ready;
 
         IFU_RAM_shake = IFU_RAM_valid && RAM_IFU_ready;
     end
@@ -156,16 +150,14 @@ module IFU (
     logic     RAM_IFU_shake;
 
     inst_cmp_t inst_cmp;
-    inst_cmp_t inst_cmp_buf;
 
     always_comb begin : ram_rsp_comb
         IFU_RAM_ready = !rst && ICU_state == FILLING && !rsp_end;
 
-        IFU_BSE_ready = ICU_top[22] == BSE_DOM[22] && IFU_RAM_ready;
-        IFU_EXT_ready = ICU_top[22] == EXT_DOM[22] && IFU_RAM_ready;
+        IFU_LSU_ready = IFU_RAM_ready;
 
-        RAM_IFU_valid = ICU_top[22] == BSE_DOM[22] ? BSE_IFU_valid : EXT_IFU_valid;
-        RAM_IFU_data  = ICU_top[22] == BSE_DOM[22] ? BSE_IFU_data : EXT_IFU_data;
+        RAM_IFU_valid = LSU_IFU_valid;
+        RAM_IFU_data  = LSU_IFU_data;
 
         RAM_IFU_shake = RAM_IFU_valid && IFU_RAM_ready;
 
@@ -173,15 +165,17 @@ module IFU (
     end
 
     always_ff @(posedge clk) begin : ram_rsp_ff
-        rsp_off_buf  <= rsp_off;
-        inst_cmp_buf <= inst_cmp;
         unique case (ICU_state)
             RUNNING: begin
                 rsp_off <= '0;
                 rsp_end <= 1'b0;
             end
             FILLING: begin
-                ICU_inst[{ICU_idx, rsp_off_buf}] <= inst_cmp_buf.inst_cmp;
+                // rsp_off wraps to 0 on the final response with rsp_end set;
+                // that extra cycle must not re-write word 0 with stale data.
+                if (!rsp_end) begin
+                    ICU_inst[{ICU_idx, rsp_off}] <= inst_cmp.inst_cmp;
+                end
 `ifdef SIMU
                 if (!rsp_end) begin
                     ICU_rawinst[{ICU_idx, rsp_off}] <= RAM_IFU_data.data;
@@ -323,11 +317,18 @@ module IFU (
     logic     reg_IFU_RFU_valid;
     IFU_RFU_t skd_IFU_RFU;
     logic     skd_IFU_RFU_valid;
+    logic     IFU_RFU_out;
+    logic     IFU_RFU_in;
+    IFU_RFU_t IFU_RFU_nxt;
 
     always_comb begin : ifu_rfu_skd_comb
         res_RRU_IFU_ready = !flush && !skd_IFU_RFU_valid;
         IFU_RRU_valid     = !rst && !flush && reg_IFU_RFU_valid;
         IFU_RRU_data      = reg_IFU_RFU;
+
+        IFU_RFU_out = !reg_IFU_RFU_valid || RRU_IFU_ready;
+        IFU_RFU_nxt = skd_IFU_RFU_valid ? skd_IFU_RFU : res_IFU_RRU_data;
+        IFU_RFU_in  = skd_IFU_RFU_valid || res_IFU_RRU_valid;
     end
 
     always_ff @(posedge clk) begin : ifu_rfu_skd_ff
@@ -336,19 +337,20 @@ module IFU (
             skd_IFU_RFU_valid <= 1'b0;
         end
         else begin
-            if (!reg_IFU_RFU_valid || RRU_IFU_ready) begin
-                reg_IFU_RFU_valid <= skd_IFU_RFU_valid ? 1'b1 : res_IFU_RRU_valid;
-                reg_IFU_RFU       <= skd_IFU_RFU_valid ? skd_IFU_RFU : res_IFU_RRU_data;
+            if (IFU_RFU_out) begin
+                reg_IFU_RFU_valid <= IFU_RFU_in;
+                reg_IFU_RFU       <= IFU_RFU_nxt;
             end
 
-            if (reg_IFU_RFU_valid && !skd_IFU_RFU_valid && !RRU_IFU_ready) begin
-                skd_IFU_RFU_valid <= res_IFU_RRU_valid;
-                skd_IFU_RFU       <= res_IFU_RRU_data;
-            end
-            else if ((!reg_IFU_RFU_valid || RRU_IFU_ready) && skd_IFU_RFU_valid) begin
-                skd_IFU_RFU_valid <= 1'b0;
-            end
+            skd_IFU_RFU_valid <= !IFU_RFU_out && IFU_RFU_in;
+            skd_IFU_RFU       <= IFU_RFU_nxt;
         end
     end
+
+    // Konata observation ports.
+    assign ifu_reg_valid = reg_IFU_RFU_valid;
+    assign ifu_reg_data  = reg_IFU_RFU;
+    assign ifu_skd_valid = skd_IFU_RFU_valid;
+    assign ifu_skd_data  = skd_IFU_RFU;
 
 endmodule

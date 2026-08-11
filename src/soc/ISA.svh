@@ -391,7 +391,7 @@ package ISA;
             BneKp0, BneAd1, BneSb1: begin
                 op.Fu    = FuBju;
                 op.OpSub = BjuBeq;
-                op.imm   = PC_t'({6'b0, PC[16:2]}) + PC_t'(1);
+                op.imm   = {6'b0, PC[16:2]} + 1;
             end
             LoadHi: begin
                 op.src1_type = S1_Rs1;
