@@ -29,6 +29,11 @@ cd "$repo_root/run_vivado"
 echo "Creating Vivado project and reading RTL, constraints, and IP..."
 "${vivado_batch[@]}" -source ./flow/create_vivado_project.tcl
 
+echo "Setting RTL clock frequency define FREQ=${freq_mhz} MHz..."
+"${vivado_batch[@]}" \
+    -source "$repo_root/src/vivado_cannot/set_freq_define.tcl" \
+    -tclargs "$repo_root/run_vivado/project/thinpad_top.xpr" "$freq_mhz"
+
 echo "Running synthesis/implementation and writing reports..."
 "${vivado_batch[@]}" -source ./flow/implement_design.tcl
 
