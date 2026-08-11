@@ -121,6 +121,7 @@ package BUS;
         logic [2:0] op;
         waddr_t     addr;
         data_t      data;
+        Rsrc_t      Rs2;    // store data source; may arrive via LSU bypass
         pgr_t       prd;
         pgr_t       old_wd;
 `ifdef SIMU

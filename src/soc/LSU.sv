@@ -32,6 +32,11 @@ module LSU (
     output WBU_t LSU_WBU_data,
     input  logic WBU_LSU_ready,
 
+    input  logic ALU_WBU_valid,
+    input  WBU_t ALU_WBU_data,
+    input  logic MUL_WBU_valid,
+    input  WBU_t MUL_WBU_data,
+
     output logic     lsu_req_valid,
     output XIU_LSU_t lsu_req_data,
 
@@ -97,6 +102,37 @@ module LSU (
     logic      reg_xiu_is_ext;
     logic      reg_xiu_is_uart;
     logic      reg_xiu_req_accept;
+    logic      reg_xiu_store;
+    logic      reg_xiu_req_ready_to_mem;
+    Rsrc_t     rs2_byp;
+
+    function automatic logic lsu_wbu_valid_for_fu(input Fu_t fu);
+        unique case (fu) inside
+            FuLsu:        lsu_wbu_valid_for_fu = LSU_WBU_valid;
+            FuMul:        lsu_wbu_valid_for_fu = MUL_WBU_valid;
+            FuAlu, FuBju: lsu_wbu_valid_for_fu = ALU_WBU_valid;
+        endcase
+    endfunction
+
+    function automatic WBU_t lsu_wbu_data_for_fu(input Fu_t fu);
+        unique case (fu)
+            FuLsu:        lsu_wbu_data_for_fu = LSU_WBU_data;
+            FuMul:        lsu_wbu_data_for_fu = MUL_WBU_data;
+            FuAlu, FuBju: lsu_wbu_data_for_fu = ALU_WBU_data;
+        endcase
+    endfunction
+
+    // A store's rs2 may arrive after issue: absorb the writeback that
+    // produces it (ALU/MUL/LSU) while the request waits in the LSU slot.
+    function automatic Rsrc_t lsu_rs2_bypass(input Rsrc_t rs2);
+        WBU_t fu_data;
+        fu_data = lsu_wbu_data_for_fu(rs2.rsrc);
+        lsu_rs2_bypass = rs2;
+        lsu_rs2_bypass.rdata = rs2.ready ? rs2.rdata : fu_data.wdata;
+        lsu_rs2_bypass.ready = rs2.ready ||
+            (lsu_wbu_valid_for_fu(rs2.rsrc) && fu_data.prd != 0 &&
+             rs2.prs == fu_data.prd);
+    endfunction
 
     always_comb begin
         ifu_dom     = {2'b0, IFU_LSU_data.addr[ADDR_DOM_L]};
@@ -255,14 +291,21 @@ module LSU (
         ext_ifu_req_data  = IFU_LSU_data;
         LSU_IFU_ready     = (ifu_is_base && bse_ifu_req_ready) || (ifu_is_ext && ext_ifu_req_ready);
 
-        bse_xiu_req_valid = reg_xiu_req_valid && reg_xiu_is_base;
+        // Forwarding to the controllers uses only the registered Rs2:
+        // no combinational bypass here.  The bypass is applied only as a
+        // loopback update of the request slot itself (see always_ff below),
+        // so a store reaches BSE/EXT only after its rs2 is already valid.
+        reg_xiu_store            = reg_xiu_req_data.op[2];
+        reg_xiu_req_ready_to_mem = !reg_xiu_store || reg_xiu_req_data.Rs2.ready;
+
+        bse_xiu_req_valid = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_base;
         bse_xiu_req_data  = reg_xiu_req_data;
-        ext_xiu_req_valid = reg_xiu_req_valid && reg_xiu_is_ext;
+        ext_xiu_req_valid = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_ext;
         ext_xiu_req_data  = reg_xiu_req_data;
-        urt_xiu_req_valid = reg_xiu_req_valid && reg_xiu_is_uart;
+        urt_xiu_req_valid = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_uart;
         urt_xiu_req_data  = reg_xiu_req_data;
 
-        reg_xiu_req_accept = reg_xiu_req_valid &&
+        reg_xiu_req_accept = reg_xiu_req_valid && reg_xiu_req_ready_to_mem &&
             ((reg_xiu_is_base && bse_xiu_req_ready) || (reg_xiu_is_ext && ext_xiu_req_ready) ||
              (reg_xiu_is_uart && urt_xiu_req_ready));
         LSU_XIU_ready = !rst && (!reg_xiu_req_valid || reg_xiu_req_accept);
@@ -278,6 +321,14 @@ module LSU (
             if (XIU_LSU_valid) begin
                 reg_xiu_req_data <= XIU_LSU_data;
             end
+        end
+        else if (reg_xiu_store && !reg_xiu_req_data.Rs2.ready) begin
+            // Store data still pending: latch the matching ALU/MUL/LSU
+            // writeback into the request slot so a busy target cannot make
+            // us miss the bypass window.
+            rs2_byp              = lsu_rs2_bypass(reg_xiu_req_data.Rs2);
+            reg_xiu_req_data.Rs2 <= rs2_byp;
+            reg_xiu_req_data.data <= rs2_byp.rdata;
         end
     end
 

@@ -53,6 +53,8 @@ module XIU (
     logic rs1_ready;
     logic rs2_ready;
     logic operands_ready;
+    logic issue_operands_ready;
+    logic lsu_store;
 
     logic is_alu;
     logic is_mul;
@@ -92,6 +94,12 @@ module XIU (
         is_mul = v.Fu == FuMul;
         is_lsu = v.Fu == FuLsu;
         is_bju = v.Fu == FuBju;
+
+        // Stores may issue with rs2 (write data) not ready: LSU latches the
+        // ALU/MUL/LSU writeback that produces rs2 and only then starts the
+        // memory access.  The address (rs1) must still be ready.
+        lsu_store            = is_lsu && v.OpSub[2];
+        issue_operands_ready = lsu_store ? rs1_ready : operands_ready;
 
         imm_low = {{11{v.imm[20]}}, v.imm};
 
@@ -157,8 +165,8 @@ module XIU (
         // "flush".  Only this combined signal gates/squashes the pipeline.
         flush_bcast = flush_q && flush_data_q.flush_valid;
 
-        issue         = !rst && RRU_IXU_valid && operands_ready && fu_ready && !flush_bcast;
-        IXU_RRU_ready = !rst && !flush_bcast && operands_ready && fu_ready;
+        issue         = !rst && RRU_IXU_valid && issue_operands_ready && fu_ready && !flush_bcast;
+        IXU_RRU_ready = !rst && !flush_bcast && issue_operands_ready && fu_ready;
 
         // New ALU/link result for the two-entry WBU output buffer.
         wbu_new_valid       = issue && (is_alu || is_bju);
@@ -190,6 +198,7 @@ module XIU (
         XIU_LSU_data.op     = OpLsu_t'(v.OpSub);
         XIU_LSU_data.addr   = lsu_addr;
         XIU_LSU_data.data   = v.Rs2.rdata;
+        XIU_LSU_data.Rs2    = v.Rs2;
         XIU_LSU_data.prd    = v.prd;
         XIU_LSU_data.old_wd = v.old_wd;
 `ifdef SIMU

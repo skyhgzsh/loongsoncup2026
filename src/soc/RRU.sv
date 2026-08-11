@@ -752,11 +752,11 @@ module RRU (
         reg_BPU_IXU_cap = bpu_fu_bypass(reg_BPU_IXU);
         skd_BPU_IXU_cap = bpu_fu_bypass(skd_BPU_IXU);
 
-        RRU_IXU_data           = reg_BPU_IXU;
-        RRU_IXU_data.Rs1.rdata = reg_BPU_IXU.Rs1.ready ? reg_BPU_IXU.Rs1.rdata : ALU_WBU_data.wdata;
-        RRU_IXU_data.Rs1.ready = reg_BPU_IXU.Rs1.ready || (ALU_WBU_valid && ALU_WBU_data.prd == reg_BPU_IXU.Rs1.prs);
-        RRU_IXU_data.Rs2.rdata = reg_BPU_IXU.Rs2.ready ? reg_BPU_IXU.Rs2.rdata : ALU_WBU_data.wdata;
-        RRU_IXU_data.Rs2.ready = reg_BPU_IXU.Rs2.ready || (ALU_WBU_valid && ALU_WBU_data.prd == reg_BPU_IXU.Rs2.prs);
+        RRU_IXU_data = reg_BPU_IXU_cap;
+        //RRU_IXU_data.Rs1.rdata = reg_BPU_IXU.Rs1.ready ? reg_BPU_IXU.Rs1.rdata : ALU_WBU_data.wdata;
+        //RRU_IXU_data.Rs1.ready = reg_BPU_IXU.Rs1.ready || (ALU_WBU_valid && ALU_WBU_data.prd == reg_BPU_IXU.Rs1.prs);
+        //RRU_IXU_data.Rs2.rdata = reg_BPU_IXU.Rs2.ready ? reg_BPU_IXU.Rs2.rdata : ALU_WBU_data.wdata;
+        //RRU_IXU_data.Rs2.ready = reg_BPU_IXU.Rs2.ready || (ALU_WBU_valid && ALU_WBU_data.prd == reg_BPU_IXU.Rs2.prs);
 
         BPU_IXU_out = !reg_BPU_IXU_valid || IXU_RRU_ready;
         BPU_IXU_nxt = skd_BPU_IXU_valid ? skd_BPU_IXU_cap : res_BPU_IXU;
