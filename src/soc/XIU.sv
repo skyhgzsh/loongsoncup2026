@@ -85,8 +85,8 @@ module XIU (
 
         // Operands are consumed only when already ready; WBU/Fu bypass is
         // handled by the BPU capture stage upstream.
-        rs1_ready = v.Rs1.ready;
-        rs2_ready = v.Rs2.ready;
+        rs1_ready = v.Rs1.byp == BypRdy;
+        rs2_ready = v.Rs2.byp == BypRdy;
 
         operands_ready = rs1_ready && rs2_ready;
 

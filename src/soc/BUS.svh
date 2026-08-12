@@ -21,9 +21,9 @@ package BUS;
     } XIU_OUT_t;
 
     typedef struct packed {
-        PC_t       addr;   // carries the BSE/EXT domain bit [22]
+        PC_t     addr;    // carries the BSE/EXT domain bit [22]
 `ifdef SIMU
-        Commit_t   Commit;
+        Commit_t Commit;
 `endif
     } IFU_RAM_t;
 
@@ -61,8 +61,7 @@ package BUS;
     typedef struct packed {
         pgr_t  prs;
         data_t rdata;
-        logic  ready;
-        Fu_t   rsrc;
+        byp_t  byp;
     } Rsrc_t;
 
     typedef struct packed {
@@ -92,7 +91,7 @@ package BUS;
         agr_t ard;
         pgr_t prd;
         pgr_t old_wd;
-        Fu_t  old_Fu;
+        byp_t old_Fu;
 
         Fu_t         Fu;
         logic [2:0]  OpSub;
@@ -108,10 +107,10 @@ package BUS;
     //==========================================================================
 
     typedef struct packed {
-        data_t src1;
-        data_t src2;
-        pgr_t  prd;
-        pgr_t  old_wd;
+        data_t   src1;
+        data_t   src2;
+        pgr_t    prd;
+        pgr_t    old_wd;
 `ifdef SIMU
         Commit_t Commit;
 `endif
@@ -121,7 +120,7 @@ package BUS;
         logic [2:0] op;
         waddr_t     addr;
         data_t      data;
-        Rsrc_t      Rs2;    // store data source; may arrive via LSU bypass
+        Rsrc_t      Rs2;     // store data source; may arrive via LSU bypass
         pgr_t       prd;
         pgr_t       old_wd;
 `ifdef SIMU

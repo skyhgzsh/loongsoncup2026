@@ -106,32 +106,27 @@ module LSU (
     logic      reg_xiu_req_ready_to_mem;
     Rsrc_t     rs2_byp;
 
-    function automatic logic lsu_wbu_valid_for_fu(input Fu_t fu);
-        unique case (fu) inside
-            FuLsu:        lsu_wbu_valid_for_fu = LSU_WBU_valid;
-            FuMul:        lsu_wbu_valid_for_fu = MUL_WBU_valid;
-            FuAlu, FuBju: lsu_wbu_valid_for_fu = ALU_WBU_valid;
-        endcase
-    endfunction
-
-    function automatic WBU_t lsu_wbu_data_for_fu(input Fu_t fu);
-        unique case (fu)
-            FuLsu:        lsu_wbu_data_for_fu = LSU_WBU_data;
-            FuMul:        lsu_wbu_data_for_fu = MUL_WBU_data;
-            FuAlu, FuBju: lsu_wbu_data_for_fu = ALU_WBU_data;
-        endcase
-    endfunction
-
     // A store's rs2 may arrive after issue: absorb the writeback that
     // produces it (ALU/MUL/LSU) while the request waits in the LSU slot.
     function automatic Rsrc_t lsu_rs2_bypass(input Rsrc_t rs2);
-        WBU_t fu_data;
-        fu_data = lsu_wbu_data_for_fu(rs2.rsrc);
         lsu_rs2_bypass = rs2;
-        lsu_rs2_bypass.rdata = rs2.ready ? rs2.rdata : fu_data.wdata;
-        lsu_rs2_bypass.ready = rs2.ready ||
-            (lsu_wbu_valid_for_fu(rs2.rsrc) && fu_data.prd != 0 &&
-             rs2.prs == fu_data.prd);
+        unique case (rs2.byp)
+            BypAlu: begin
+                lsu_rs2_bypass.rdata = ALU_WBU_data.wdata;
+                lsu_rs2_bypass.byp   = ALU_WBU_valid && ALU_WBU_data.prd == rs2.prs ? BypRdy : rs2.byp;
+            end
+            BypRdy: begin
+                lsu_rs2_bypass.rdata = rs2.rdata;
+            end
+            BypMul: begin
+                lsu_rs2_bypass.rdata = MUL_WBU_data.wdata;
+                lsu_rs2_bypass.byp   = MUL_WBU_valid && MUL_WBU_data.prd == rs2.prs ? BypRdy : rs2.byp;
+            end
+            BypLsu: begin
+                lsu_rs2_bypass.rdata = LSU_WBU_data.wdata;
+                lsu_rs2_bypass.byp   = LSU_WBU_valid && LSU_WBU_data.prd == rs2.prs ? BypRdy : rs2.byp;
+            end
+        endcase
     endfunction
 
     always_comb begin
@@ -296,7 +291,7 @@ module LSU (
         // loopback update of the request slot itself (see always_ff below),
         // so a store reaches BSE/EXT only after its rs2 is already valid.
         reg_xiu_store            = reg_xiu_req_data.op[2];
-        reg_xiu_req_ready_to_mem = !reg_xiu_store || reg_xiu_req_data.Rs2.ready;
+        reg_xiu_req_ready_to_mem = !reg_xiu_store || reg_xiu_req_data.Rs2.byp == BypRdy;
 
         bse_xiu_req_valid = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_base;
         bse_xiu_req_data  = reg_xiu_req_data;
@@ -322,7 +317,7 @@ module LSU (
                 reg_xiu_req_data <= XIU_LSU_data;
             end
         end
-        else if (reg_xiu_store && !reg_xiu_req_data.Rs2.ready) begin
+        else if (reg_xiu_store && reg_xiu_req_data.Rs2.byp != BypRdy) begin
             // Store data still pending: latch the matching ALU/MUL/LSU
             // writeback into the request slot so a busy target cannot make
             // us miss the bypass window.

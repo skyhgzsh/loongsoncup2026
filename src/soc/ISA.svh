@@ -140,6 +140,13 @@ package ISA;
         FuLsu = 2'b11
     } Fu_t;
 
+    typedef enum logic [1:0] {
+        BypAlu = 2'b00,
+        BypRdy = 2'b01,
+        BypMul = 2'b10,
+        BypLsu = 2'b11
+    } byp_t;
+
     typedef enum logic [24:22] {MulMul = 3'b100} OpExt_t;
 
     //==========================================================================
