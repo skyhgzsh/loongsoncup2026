@@ -222,3 +222,7 @@ set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/r
 set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_reg[Rs1][byp][1]/Q}]]
 set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_reg[Rs2][byp][0]/Q}]]
 set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_reg[Rs2][byp][1]/Q}]]
+
+# The synchronous reset fans out to the CE/reset logic of most registers;
+# replicate its driver so each copy feeds a short local tree.
+set_property MAX_FANOUT 64 [get_nets -of_objects [get_pins -quiet {rst_reg_reg/Q}]]
