@@ -322,12 +322,32 @@ INITING walk; the official supervisor TIMER interval excludes it):
 | crypto | 32,507,013 | 31,458,840 | 50% |
 | total | 46,009,144 | 45,392,629 | |
 
-The cache is a net cycle loss (+1.36%): matrix/mixed win, but crypto's
-serial chain is neutral on hits (2-cycle hits cancel 4-cycle misses) and
-pays the empty-FIFO +1-cycle staging on nearly every request.  The full
-speculative-FIFO design (43,247,679 cycles) recovers ~2.7M cycles, mostly
-crypto, but its pending-age/write-queue control was the earlier timing
-failure.  Timing build for this simplified control is in progress.
+With every request staged through the FIFO the cache is a net cycle loss
+(+1.36%): matrix/mixed win, but crypto's serial chain is neutral on hits
+(2-cycle hits cancel 4-cycle misses) and pays the empty-FIFO +1-cycle
+staging on nearly every request.
+
+Follow-up: a store needs no speculative lookup, so it can issue straight
+from the XIU request input when the queue is empty and the port is idle.
+The store-side capture reads the pre-edge input value (unlike the BRAM read
+port, which evaluated late and corrupted matrix in the earlier direct-load
+attempt), so the path is race-free in simulation.  Removing the store-side
+staging recovers the store-burst latency:
+
+| Workload | Supervisor interval | Baseline |
+|---|---|---|
+| stream | 4,719,919 | 4,719,933 |
+| matrix | 8,154,798 | 8,786,112 |
+| mixed | 411,349 | 427,744 |
+| crypto | 31,458,436 | 31,458,840 |
+| total | 44,744,502 | 45,392,629 |
+
+The four-workload total is now -1.43% vs baseline, so the simplified
+1 MiB cache is a cycle win (break-even frequency ~177 MHz).  The timing
+build for this control is in progress; the earlier full speculative-FIFO
+design (43,247,679 cycles) recovered ~2.7M more cycles, mostly crypto,
+but its pending-age/write-queue control and 280-BRAM placement failed
+timing.
 
 ## Follow-up on the store buffer and the ALU path
 
