@@ -273,6 +273,34 @@ reseeds placement.
 ## Next steps
 
 - Shorten the BPU -> ALU -> WBU result-mux tail to recover timing margin.
+
+## Follow-up on the store buffer and the ALU path
+
+- **Store buffer re-applied (190602 snapshot)**: cycles stream 4,325,504
+  (-8.3%), matrix 8,812,542 (+0.3%), mixed 426,628, crypto 31,457,521
+  (total 45,022,195, -0.82%); WNS re-measured at -0.599, exactly as
+  recorded.  The failing path is the BPU -> ALU -> WBU chain: the BPU
+  operand bypass mux (byp select) feeds the 32-bit adder and then the
+  link/result muxes into the XIU WBU skid, 12 logic levels with a 3.8 ns
+  fanout-heavy route.  The combinational bypass is load-bearing: it gives
+  the 1-cycle RAW handoff crypto depends on, and registering it (the
+  earlier "BPU output registered-direct" attempt) livelocks when an entry
+  becomes ready in the same cycle it is issued.
+- **Carry-select adder for add/sub/slt**: low 16 bits produce the carry
+  into bit 16 while both upper-half sums run in parallel and are selected
+  by that carry; the signed compare uses the overflow-safe identity
+  a < b = ~(a31 ^ b31 ^ c31) with c31 the two's-complement carry out, so
+  SLT keeps the short chain too (an earlier "sign of the difference"
+  version was wrong for a positive minus b negative and shifted several
+  workloads by ~1.2K cycles).  Functionally correct and cycle-neutral in
+  simulation, but synthesis/placement perturb the marginal baseline:
+  the extra upper-half adder and 32-bit select mux moved 179.6 MHz WNS
+  from +0.073 to -0.234, so it was reverted.  Same lesson as everything
+  else on this part: added area perturbs placement more than it shortens
+  the critical path.
+- **Baseline cycle correction**: current HEAD measures stream 4,718,719,
+  matrix 8,784,894, mixed 426,625, crypto 31,457,521 (total 45,387,759),
+  marginally better than the 45,392,629 logged for 7e15c0b.
 - Implement a small ExtRAM write-through cache for matrix C/A reuse.
 - Revisit a register-bounded store buffer for stream IPC 1.
 - Re-run the official frequency sweep for every candidate and only accept
