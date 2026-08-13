@@ -7,9 +7,6 @@ import ISA::*;
 import BUS::*;
 
 // ExtRAM wrapper around the shared asynchronous-SRAM controller.
-// The supervisor flow keeps all instructions in BaseRAM, so the IFU never
-// fetches ExtRAM.  Tie the IFU port off here: synthesis removes the
-// otherwise live IFU -> request mux path into the controller.
 module EXT (
     input logic clk,
     input logic rst,
@@ -52,12 +49,12 @@ module EXT (
         .ram_ce_n        (ext_ram_ce_n),
         .ram_oe_n        (ext_ram_oe_n),
         .ram_we_n        (ext_ram_we_n),
-        .IFU_RAM_valid   (1'b0),
-        .IFU_RAM_data    ('0),
+        .IFU_RAM_valid   (IFU_RAM_valid),
+        .IFU_RAM_data    (IFU_RAM_data),
         .RAM_IFU_ready   (RAM_IFU_ready),
         .RAM_IFU_valid   (RAM_IFU_valid),
         .RAM_IFU_data    (RAM_IFU_data),
-        .IFU_RAM_ready   (1'b1),
+        .IFU_RAM_ready   (IFU_RAM_ready),
 `ifdef SIMU
         .trace_isu_valid (trace_isu_valid),
         .trace_store_done(trace_store_done),

@@ -430,18 +430,37 @@ and cycle-measured at 179.6 MHz:
    (the single outstanding read always fits), so the former worst path
    `rsp_state -> req_end -> tmp_state -> req_be_n` is purely
    register-driven.  Cycle-neutral on all workloads.
-2. `LSU.sv`: a one-entry store buffer.  A store whose write data is still
-   pending moves out of the XIU request slot and absorbs the ALU/MUL/LSU
-   writeback in the buffer, so the next load can issue to a different
-   domain immediately; a request in the slot still waits while an older
-   buffered store targets the same domain.  Stream reaches IPC 1.0:
-   3,932,288 cycles (-16.7%); matrix/mixed/crypto are unchanged.
+2. `LSU.sv`: one request slot per memory domain (BSE/EXT/URT).  A store
+   with pending write data absorbs the ALU/MUL/LSU writeback inside its own
+   slot, so it blocks only its domain: the next load to a different domain
+   (stream's BaseRAM read behind an ExtRAM store) issues immediately.  A
+   single slot per domain preserves program order with no cross-domain
+   compare, and each controller receives its slot's request directly.
+   Stream reaches IPC 1.0: 3,932,288 cycles (-16.7%); the other workloads
+   are unchanged.
 
 Four-workload total is now 44,601,328 (-1.73% vs the 45,392,629
 supervisor baseline).  The first combined build measured WNS -0.341 with
 the worst path `sb_data.Rs2.byp -> BSE req_wdata` (the buffered store's
-combinational rs2-ready compare feeding the controller select); a
-follow-up replaces that compare with a registered `sb_go` bit set by the
-absorbing writeback, and ties off the unused ExtRAM IFU port (the
-`IFU -> EXT req_wdata` path that surfaced after the response FIFO).
-Timing build in progress.
+Timing measurements (all functional and cycle-verified first):
+
+| Design | Best WNS @179.6 | Notes |
+|---|---|---|
+| baseline | +0.073 | 6349a2a |
+| + response FIFO | -0.098 | rsp_state path gone, new worst IFU -> EXT req_wdata |
+| + store buffer | -0.341 | worst sb_data.byp -> BSE req_wdata |
+| store buffer + sb_go + IFU tie-off + rst_done | -0.445/-0.497 | worst rst -> req_be_n, then sb_data.addr -> req_wdata |
+| store buffer, 174-180 MHz sweep | -0.308..-0.371 | does not close |
+| per-domain slots + response FIFO | -0.591 | worst BPU byp -> MUL DSP CE |
+| per-domain slots (no response FIFO) | -0.865 | worst BPU byp -> bse slot capture (3x XIU bus fanout) |
+
+The IPC-1.0 stream machinery (store buffer or per-domain slots) is a real
+-1.73% cycle win (44,601,328 total) but every implementation perturbs the
+marginal baseline placement by 0.3-0.9 ns, far past the ~0.07 ns budget
+that would break even against the lost frequency.  This reproduces the
+earlier conclusion on this part: the 179.6 MHz baseline sits so close to
+the timing wall that added LSU/issue logic loses more frequency than the
+IPC saves.  All SRAM/LSU experiments were reverted to the 6349a2a
+baseline; the response FIFO, store buffer, per-domain slots and reset
+gate remain recorded in git history.  The remaining levers with enough
+headroom are dual issue and a placement-closing cache, both large.
