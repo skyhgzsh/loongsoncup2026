@@ -127,6 +127,14 @@ module RAM (
     pgr_t            ing_RAM_prd;
     pgr_t            ing_RAM_old_wd;
 
+    // One-entry request buffer for XIU requests.  While the SRAM controller
+    // is busy, the next XIU request is captured here and acknowledged, so
+    // the LSU issue slot frees immediately instead of waiting for the
+    // controller to become idle.
+    logic     hold_valid;
+    XIU_LSU_t hold_data;
+    logic     ing_is_hold;
+
     logic RAM_ing_ready;
     logic ing_RAM_shake;
 
@@ -138,15 +146,20 @@ module RAM (
     data_t req_odata;
 
     always_comb begin
-        ing_RAM_valid = IFU_RAM_valid || XIU_RAM_valid;
-        ing_RAM_oplsu = IFU_RAM_valid ? LsuLdW : OpLsu_t'(XIU_RAM_data.op);
+        ing_is_hold = hold_valid && !IFU_RAM_valid;
+
+        ing_RAM_valid = IFU_RAM_valid || ing_is_hold || (XIU_RAM_valid && !tmp_state);
+        ing_RAM_oplsu = IFU_RAM_valid ? LsuLdW :
+            (ing_is_hold ? OpLsu_t'(hold_data.op) : OpLsu_t'(XIU_RAM_data.op));
         ing_RAM_addr = IFU_RAM_valid ? IFU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
-            XIU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L];
-        ing_RAM_data = XIU_RAM_data.data;
+            (ing_is_hold ? hold_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
+             XIU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L]);
+        ing_RAM_data = ing_is_hold ? hold_data.data : XIU_RAM_data.data;
         ing_RAM_src = !IFU_RAM_valid;
-        ing_RAM_shift = IFU_RAM_valid ? 2'b0 : XIU_RAM_data.addr[1:0];
-        ing_RAM_prd = XIU_RAM_data.prd;
-        ing_RAM_old_wd = XIU_RAM_data.old_wd;
+        ing_RAM_shift = IFU_RAM_valid ? 2'b0 :
+            (ing_is_hold ? hold_data.addr[1:0] : XIU_RAM_data.addr[1:0]);
+        ing_RAM_prd = ing_is_hold ? hold_data.prd : XIU_RAM_data.prd;
+        ing_RAM_old_wd = ing_is_hold ? hold_data.old_wd : XIU_RAM_data.old_wd;
 
         req_rsp_valid = req_state && req_cyc >= cyc_t'(RAM_CYC - 1) && !req_oplsu[2];
         req_rsp_store = req_rsp_valid && !rsp_state;
@@ -159,7 +172,7 @@ module RAM (
         ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;
 
         RAM_IFU_ready = RAM_ing_ready;
-        RAM_XIU_ready = RAM_ing_ready && !IFU_RAM_valid;
+        RAM_XIU_ready = !rst && !IFU_RAM_valid && (!tmp_state || !hold_valid);
 
         req_tdata = ram_data >> {req_shift, 3'b0};
         unique0 case (req_oplsu[1:0])
@@ -215,7 +228,8 @@ module RAM (
                         req_prd    <= ing_RAM_prd;
                         req_old_wd <= ing_RAM_old_wd;
 `ifdef SIMU
-                        req_Commit <= IFU_RAM_valid ? IFU_RAM_data.Commit : XIU_RAM_data.Commit;
+                        req_Commit <= IFU_RAM_valid ? IFU_RAM_data.Commit :
+                            (ing_is_hold ? hold_data.Commit : XIU_RAM_data.Commit);
 `endif
                     end
                     else begin
@@ -229,6 +243,33 @@ module RAM (
                     end
                 end
             endcase
+        end
+    end
+
+    always_ff @(posedge clk) begin : hold_ff
+        if (rst) begin
+            hold_valid <= 1'b0;
+        end
+        else begin
+            if (tmp_state) begin
+                // Controller busy: buffer one XIU request if the slot is free.
+                if (!hold_valid) begin
+                    hold_valid <= XIU_RAM_valid && !IFU_RAM_valid;
+                    if (XIU_RAM_valid && !IFU_RAM_valid) begin
+                        hold_data <= XIU_RAM_data;
+                    end
+                end
+            end
+            else if (IFU_RAM_valid) begin
+                // IFU takes priority; the buffered request stays.
+            end
+            else if (hold_valid) begin
+                // The buffered request is consumed; accept a new one directly.
+                hold_valid <= XIU_RAM_valid;
+                if (XIU_RAM_valid) begin
+                    hold_data <= XIU_RAM_data;
+                end
+            end
         end
     end
 
