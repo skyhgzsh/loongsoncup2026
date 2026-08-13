@@ -485,3 +485,52 @@ the bottleneck - the RAW memory chain is.  A zero-benefit second channel
 is pure area on a placement-fragile part, so the change was reverted.
 This confirms the doc's earlier note that only a latency reduction (cache,
 shorter MUL) or full out-of-order issue moves crypto, not issue width.
+
+## 256 KiB ExtRAM cache with 3-cycle misses
+
+Revived the simplified cache control (single outstanding load, unified
+FIFO, store-direct, INITING walk) at 256 KiB (eight 8K-row sub-caches, 4-bit
+tag) and integrated the two-entry response FIFO so a miss fill is captured
+into registers one cycle after the response and the next request switches
+the pins on the response edge (3-cycle miss, no +1 issue gate).  A store's
+first-cycle cache update takes the single write port over a coincident
+held fill; the fill waits one extra cycle in its capture registers.
+
+Functional on all workloads.  Crypto hits 257,935 loads = 12% (matching the
+earlier 256 KiB measurement), matrix 98%.  Cycles: stream 4,726,797
+(+8192 INITING), matrix 8,145,542 (-7.3%), mixed 418,318 (-1.9%), crypto
+32,256,237 (+2.5%).  The ~1M-cycle cache machinery overhead on crypto
+cancels the 12% hits, so the total is ~+0.3% vs baseline - the break-even
+crypto hit rate is ~50%, which only a 1 MiB array reaches, and that array
+does not close timing.  Reverted; the cache direction is now measured at
+64 KiB (aliases matrix A/C), 256 KiB (cycle loss), 512 KiB (interpolates)
+and 1 MiB (timing loss).
+
+## Cycle-neutral timing combination and frequency scan
+
+The three cycle-neutral SRAM-side changes - two-entry response FIFO,
+registered rst_done reset gate, and the unused ExtRAM IFU tie-off - were
+re-applied together and keep every workload at its exact baseline cycle
+count (45,392,629 total).  At 179.6 MHz the official WNS improved from
++0.073 (baseline) to +0.141; the worst path moved from
+rsp_state -> req_be_n to the BPU -> ALU -> WBU result chain.
+
+Official frequency scan (one roll each unless noted):
+
+| Freq | WNS |
+|---|---|
+| 179.6 | +0.141 |
+| 180.0 | -0.142 |
+| 181.0 | +0.212 |
+| 182.0 | -0.020 |
+| 183.0 | -0.035 |
+| 184.0 | -0.030 |
+| 185.0 | +0.017 |
+| 185.0 (reroll) | +0.017 |
+
+The scan is strongly non-monotonic: each MMCM frequency reseeds the
+placement.  185 MHz closed twice at +0.017 (250.4 ms + 5 ms with the
+baseline cycles), and 181 MHz has a comfortable +0.212 (255.8 ms + 5 ms).
+185 MHz is the best measured operating point; 181 MHz is the conservative
+hardware-safe pick.  Both are improvements over the 179.6 MHz baseline
+(257.7 ms + 5 ms).
