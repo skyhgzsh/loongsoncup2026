@@ -274,6 +274,61 @@ reseeds placement.
 
 - Shorten the BPU -> ALU -> WBU result-mux tail to recover timing margin.
 
+## Simplified 1 MiB ExtRAM cache with INITING state machine (in progress)
+
+Restarted the ExtRAM cache direction from the baseline two-entry SRAM buffer
+with a deliberately minimal control path, and moved the reset invalidation to
+a proper INITING state machine as suggested:
+
+- After reset EXT enters INITING and walks all 32K rows once, clearing the
+  valid plane of all eight sub-caches in parallel.  While INITING the SRAM
+  pins stay idle and the XIU port reports not-ready, so no request can reach
+  a half-initialized cache.  The pin registers carry power-up INIT values
+  (CE/WE/OE high, BE all ones) so the asynchronous SRAM sees idle controls
+  even before the first clock edge - this also fixes a phantom write to
+  ExtRAM word 0 that the old SIMU `initial` block in RAM.sv used to mask.
+- Every XIU request goes through a two-entry unified FIFO in program order
+  (a load can never overtake an older store).  The request that will be at
+  the head next cycle is staged into `iss_*` registers inside the same
+  always_ff as the FIFO pop, and both the SRAM issue path and the
+  speculative BRAM read consume those registers.  This keeps the 2-cycle
+  hit decision from racing the FIFO pop under Verilator's NBA evaluation
+  order (a direct-from-input issue path was measured to corrupt matrix
+  because the LSU handshake updates the request in the same edge).
+- A word load issues its speculative read the same cycle it leaves the
+  head; one cycle later the lookup decides.  Hit answers one cycle later
+  and the registered abort cancels the SRAM read.  Miss completes at the
+  baseline 3-cycle read latency, the line is filled from the response, and
+  the next request is held one extra cycle so the fill never races the
+  next request's address switch.  Stores write through and refresh the
+  line from the registered SRAM-side fields; byte loads and byte stores
+  invalidate their line.
+- Only one load is in flight (a single hit queue and the SRAM response are
+  the whole answer path, no pending ages), and the IFU port is tied off.
+
+Functional fixes found on the way: the speculative read row must be sliced
+from the byte address (`addr[19:5]`, i.e. word[17:3]) rather than from the
+word address, and the staged request must carry the full `XIU_LSU_t` (a
+`data_t` stage silently turned every word load into a byte load).
+
+Measured at 179.6 MHz (bare metal, reset-to-stop includes the 32K-cycle
+INITING walk; the official supervisor TIMER interval excludes it):
+
+| Workload | Supervisor interval | Baseline | Hit rate |
+|---|---|---|---|
+| stream | 4,719,920 | 4,719,933 | n/a (stores only) |
+| matrix | 8,366,767 | 8,786,112 | 98% |
+| mixed | 415,444 | 427,744 | 100% |
+| crypto | 32,507,013 | 31,458,840 | 50% |
+| total | 46,009,144 | 45,392,629 | |
+
+The cache is a net cycle loss (+1.36%): matrix/mixed win, but crypto's
+serial chain is neutral on hits (2-cycle hits cancel 4-cycle misses) and
+pays the empty-FIFO +1-cycle staging on nearly every request.  The full
+speculative-FIFO design (43,247,679 cycles) recovers ~2.7M cycles, mostly
+crypto, but its pending-age/write-queue control was the earlier timing
+failure.  Timing build for this simplified control is in progress.
+
 ## Follow-up on the store buffer and the ALU path
 
 - **Store buffer re-applied (190602 snapshot)**: cycles stream 4,325,504
