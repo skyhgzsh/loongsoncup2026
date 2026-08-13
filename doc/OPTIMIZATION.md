@@ -310,6 +310,19 @@ reseeds placement.
   LSU -> req_be_n (the unconstrained neighbor shifted).  The whole
   design sits at the wall: every placement intervention just moves the
   bottleneck to the next controller.  Reverted.
+- **BPU two-entry younger-first (restricted, objective 1.3)**: let the
+  skid entry issue while the head is a store whose write data is still in
+  flight, gated to a ready non-memory, non-branch younger op (no 6-bit
+  prs compare needed: renaming removes WAW/WAR and a store writes no
+  register).  Instrumentation shows use_skd fires *zero* times in all
+  four workloads: crypto/matrix stores consume near-ALU results and are
+  data-ready by the time they reach the BPU head, while stream's blocked
+  store is followed by the next LOAD, which the guard excludes.  Allowing
+  the younger load would require an address/domain compare on the issue
+  path to preserve store->load memory order, which is as expensive as the
+  rejected general version.  Conclusion: the LSU-level store buffer is
+  the right mechanism for stream; the BPU-level reordering has no
+  workload payoff.  Reverted.
 - Implement a small ExtRAM write-through cache for matrix C/A reuse.
 - Revisit a register-bounded store buffer for stream IPC 1.
 - Re-run the official frequency sweep for every candidate and only accept
