@@ -63,6 +63,10 @@ Current per-workload cycles at 179.6 MHz:
 - **Zero-width RFU link-operand override (PC/4 pre-selected, JIRL target in
   PC field)**: functional, but 179.6 MHz WNS dropped from +0.073 to -0.213;
   reverted.
+- **16-entry direct-mapped ExtRAM cache**: A-load reuse reduced matrix to
+  8.12M cycles, but the final result was corrupted (C[2] mismatch); response
+  arbitration and coherence need more work.  Reverted; revisit with a cleaner
+  response merge and per-line dirty/forwarding tracking.
 - **RRU WBU register removal**: WNS -0.430 ns.
 - **MAX_FANOUT, keep_hierarchy, LOC, pblock**: all made placement worse.
 
