@@ -381,8 +381,6 @@ module RRU (
     WBU_t wbu_in_data;
     logic wbu_in_ready;
     logic wbu_out;
-    logic wbu_in_buf;
-    WBU_t wbu_nxt;
 
     always_comb begin : wbu_comb
         sel_lsu = LSU_WBU_valid;
@@ -408,8 +406,6 @@ module RRU (
         WBU_RRU_data  = reg_WBU_RRU;
 
         wbu_out    = !reg_WBU_RRU_valid || RRU_WBU_ready;
-        wbu_in_buf = skd_WBU_RRU_valid || (wbu_in_valid && wbu_in_ready);
-        wbu_nxt    = skd_WBU_RRU_valid ? skd_WBU_RRU : wbu_in_data;
     end
 
     always_ff @(posedge clk) begin : wbu_ff
@@ -418,13 +414,27 @@ module RRU (
             skd_WBU_RRU_valid <= 1'b0;
         end
         else if (reg_state == WORKING && !flush) begin
+            // Head and incoming writeback capture on separate data paths:
+            // the incoming writeback is accepted only while the skid slot is
+            // empty (wbu_in_ready == !skd_WBU_RRU_valid), so the old
+            // skd-vs-in select mux is redundant on the bypass path.
             if (wbu_out) begin
-                reg_WBU_RRU_valid <= wbu_in_buf;
-                reg_WBU_RRU       <= wbu_nxt;
+                if (skd_WBU_RRU_valid) begin
+                    reg_WBU_RRU_valid <= 1'b1;
+                    reg_WBU_RRU       <= skd_WBU_RRU;
+                    skd_WBU_RRU_valid <= wbu_in_valid && wbu_in_ready;
+                    if (wbu_in_valid && wbu_in_ready) skd_WBU_RRU <= wbu_in_data;
+                end
+                else begin
+                    reg_WBU_RRU_valid <= wbu_in_valid && wbu_in_ready;
+                    if (wbu_in_valid && wbu_in_ready) reg_WBU_RRU <= wbu_in_data;
+                    skd_WBU_RRU_valid <= 1'b0;
+                end
             end
-
-            skd_WBU_RRU_valid <= !wbu_out && wbu_in_buf;
-            skd_WBU_RRU       <= wbu_nxt;
+            else if (wbu_in_valid && wbu_in_ready) begin
+                skd_WBU_RRU_valid <= 1'b1;
+                skd_WBU_RRU       <= wbu_in_data;
+            end
         end
     end
 

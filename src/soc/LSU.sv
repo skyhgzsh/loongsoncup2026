@@ -353,8 +353,6 @@ module LSU (
     logic     ifu_in_buf;
     RAM_IFU_t ifu_nxt;
     logic     wbu_out;
-    logic     wbu_in_buf;
-    WBU_t     wbu_nxt;
 
     // IFU responses are ordered at this single mux, then captured by the
     // two-entry buffer.  A non-selected response keeps valid asserted in
@@ -405,8 +403,6 @@ module LSU (
         LSU_WBU_data  = reg_wbu_data;
 
         wbu_out    = !reg_wbu_valid || WBU_LSU_ready;
-        wbu_in_buf = skd_wbu_valid || (wbu_in_valid && wbu_in_ready);
-        wbu_nxt    = skd_wbu_valid ? skd_wbu_data : wbu_in_data;
     end
 
     always_ff @(posedge clk) begin : wbu_rsp_ff
@@ -415,13 +411,28 @@ module LSU (
             skd_wbu_valid <= 1'b0;
         end
         else begin
+            // The head and the incoming response are captured on separate
+            // data paths: the response is accepted only while the skid slot
+            // is empty (wbu_in_ready == !skd_wbu_valid), so the old
+            // skd-vs-in select mux is redundant and would otherwise sit on
+            // the SRAM read-data -> WBU path.
             if (wbu_out) begin
-                reg_wbu_valid <= wbu_in_buf;
-                reg_wbu_data  <= wbu_nxt;
+                if (skd_wbu_valid) begin
+                    reg_wbu_valid <= 1'b1;
+                    reg_wbu_data  <= skd_wbu_data;
+                    skd_wbu_valid <= wbu_in_valid && wbu_in_ready;
+                    if (wbu_in_valid && wbu_in_ready) skd_wbu_data <= wbu_in_data;
+                end
+                else begin
+                    reg_wbu_valid <= wbu_in_valid && wbu_in_ready;
+                    if (wbu_in_valid && wbu_in_ready) reg_wbu_data <= wbu_in_data;
+                    skd_wbu_valid <= 1'b0;
+                end
             end
-
-            skd_wbu_valid <= !wbu_out && wbu_in_buf;
-            skd_wbu_data  <= wbu_nxt;
+            else if (wbu_in_valid && wbu_in_ready) begin
+                skd_wbu_valid <= 1'b1;
+                skd_wbu_data  <= wbu_in_data;
+            end
         end
     end
 

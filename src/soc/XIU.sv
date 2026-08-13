@@ -65,8 +65,6 @@ module XIU (
     logic wbu_new_valid;
     WBU_t wbu_new_data;
     logic xiu_wbu_out;
-    logic xiu_wbu_in;
-    WBU_t xiu_wbu_nxt;
 
     logic     flush_q;
     XIU_OUT_t flush_data;
@@ -212,8 +210,6 @@ module XIU (
 `endif
 
         xiu_wbu_out = !reg_WBU_valid || WBU_XIU_ready;
-        xiu_wbu_nxt = skd_WBU_valid ? skd_WBU_data : wbu_new_data;
-        xiu_wbu_in  = skd_WBU_valid || wbu_new_valid;
     end
 
     always_comb begin : xiu_out_comb
@@ -229,14 +225,29 @@ module XIU (
             skd_WBU_valid <= 1'b0;
         end
         else begin
-            // Two-entry elastic buffer for ALU/link results.
+            // Two-entry elastic buffer for ALU/link results.  The head and
+            // the new result are captured on separate data paths: a new
+            // result can only arrive while the skid slot is empty (the ALU
+            // lane's fu_ready is !skd_WBU_valid), so the old
+            // skd-vs-new select mux is redundant and would otherwise sit on
+            // the BPU -> ALU -> WBU data path.
             if (xiu_wbu_out) begin
-                reg_WBU_valid <= xiu_wbu_in;
-                reg_WBU_data  <= xiu_wbu_nxt;
+                if (skd_WBU_valid) begin
+                    reg_WBU_valid <= 1'b1;
+                    reg_WBU_data  <= skd_WBU_data;
+                    skd_WBU_valid <= wbu_new_valid;
+                    if (wbu_new_valid) skd_WBU_data <= wbu_new_data;
+                end
+                else begin
+                    reg_WBU_valid <= wbu_new_valid;
+                    if (wbu_new_valid) reg_WBU_data <= wbu_new_data;
+                    skd_WBU_valid <= 1'b0;
+                end
             end
-
-            skd_WBU_valid <= !xiu_wbu_out && xiu_wbu_in;
-            skd_WBU_data  <= xiu_wbu_nxt;
+            else if (wbu_new_valid) begin
+                skd_WBU_valid <= 1'b1;
+                skd_WBU_data  <= wbu_new_data;
+            end
 
             // "Issued a BJU" and its payload are registered separately.
             flush_q      <= issue && is_bju;
