@@ -60,6 +60,9 @@ Current per-workload cycles at 179.6 MHz:
 - **BPU output registered-direct (BPU -> comb bypass -> register -> XIU)**:
   stream timed out; the current single-issue RFU/BPU boundary livelocks.
 - **RFU operand pre-selection for link ops**: no net timing gain.
+- **Zero-width RFU link-operand override (PC/4 pre-selected, JIRL target in
+  PC field)**: functional, but 179.6 MHz WNS dropped from +0.073 to -0.213;
+  reverted.
 - **RRU WBU register removal**: WNS -0.430 ns.
 - **MAX_FANOUT, keep_hierarchy, LOC, pblock**: all made placement worse.
 
