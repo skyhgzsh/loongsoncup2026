@@ -124,6 +124,7 @@ module RAM (
     data_t           ing_RAM_data;
     logic            ing_RAM_src;
     logic      [1:0] ing_RAM_shift;
+    logic      [1:0] ing_RAM_wshift;
     pgr_t            ing_RAM_prd;
     pgr_t            ing_RAM_old_wd;
 
@@ -136,6 +137,8 @@ module RAM (
     logic     hold1_valid;
     XIU_LSU_t hold_data;
     XIU_LSU_t hold1_data;
+    data_t    hold_wdata;
+    data_t    hold1_wdata;
     logic     hold_full;
     logic     hold_pop;
     logic     hold_push;
@@ -167,10 +170,11 @@ module RAM (
         ing_RAM_addr = IFU_RAM_valid ? IFU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
             (ing_is_hold ? hold_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
              XIU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L]);
-        ing_RAM_data = ing_is_hold ? hold_data.data : XIU_RAM_data.data;
+        ing_RAM_data = ing_is_hold ? hold_wdata : XIU_RAM_data.data;
         ing_RAM_src = !IFU_RAM_valid;
         ing_RAM_shift = IFU_RAM_valid ? 2'b0 :
             (ing_is_hold ? hold_data.addr[1:0] : XIU_RAM_data.addr[1:0]);
+        ing_RAM_wshift = ing_is_hold ? 2'b0 : XIU_RAM_data.addr[1:0];
         ing_RAM_prd = ing_is_hold ? hold_data.prd : XIU_RAM_data.prd;
         ing_RAM_old_wd = ing_is_hold ? hold_data.old_wd : XIU_RAM_data.old_wd;
 
@@ -231,7 +235,7 @@ module RAM (
                         req_cyc    <= '0;
                         req_ce_n   <= 0;
                         req_addr   <= ing_RAM_addr;
-                        req_wdata  <= ing_RAM_data << {ing_RAM_shift, 3'b0};
+                        req_wdata  <= ing_RAM_data << {ing_RAM_wshift, 3'b0};
                         req_oe_n   <= ing_RAM_oplsu[2];
                         req_we_n   <= !ing_RAM_oplsu[2];
                         req_be_n   <= ing_RAM_oplsu[1] ? 4'b0000 : ~(4'b0001 << ing_RAM_shift);
@@ -263,21 +267,26 @@ module RAM (
         if (rst) begin
             hold_valid <= 1'b0;
             hold1_valid <= 1'b0;
+            hold_wdata  <= '0;
+            hold1_wdata <= '0;
         end
         else begin
             if (hold_pop) begin
                 if (hold1_valid) begin
                     hold_valid  <= 1'b1;
                     hold_data   <= hold1_data;
+                    hold_wdata  <= hold1_wdata;
                     hold1_valid <= hold_push;
                     if (hold_push) begin
                         hold1_data <= XIU_RAM_data;
+                        hold1_wdata <= XIU_RAM_data.data << {XIU_RAM_data.addr[1:0], 3'b0};
                     end
                 end
                 else begin
                     hold_valid  <= hold_push;
                     if (hold_push) begin
                         hold_data <= XIU_RAM_data;
+                        hold_wdata <= XIU_RAM_data.data << {XIU_RAM_data.addr[1:0], 3'b0};
                     end
                     hold1_valid <= 1'b0;
                 end
@@ -286,10 +295,12 @@ module RAM (
                 if (hold_valid) begin
                     hold1_valid <= 1'b1;
                     hold1_data  <= XIU_RAM_data;
+                    hold1_wdata <= XIU_RAM_data.data << {XIU_RAM_data.addr[1:0], 3'b0};
                 end
                 else begin
                     hold_valid <= 1'b1;
                     hold_data  <= XIU_RAM_data;
+                    hold_wdata <= XIU_RAM_data.data << {XIU_RAM_data.addr[1:0], 3'b0};
                 end
             end
         end
@@ -349,7 +360,7 @@ module RAM (
 `endif
         end
 
-        RAM_out_valid     = !rst && (rsp_state || req_rsp_valid);
+        RAM_out_valid     = rsp_state || req_rsp_valid;
         RAM_IFU_valid     = RAM_out_valid && !out_src;
         RAM_IFU_data.data = out_raw;
 `ifdef SIMU

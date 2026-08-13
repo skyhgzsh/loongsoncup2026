@@ -362,7 +362,7 @@ module LSU (
     always_comb begin
         ifu_in_valid      = bse_ifu_rsp_valid || ext_ifu_rsp_valid;
         ifu_in_data       = bse_ifu_rsp_valid ? bse_ifu_rsp_data : ext_ifu_rsp_data;
-        ifu_in_ready      = !rst && !skd_ifu_valid;
+        ifu_in_ready      = !skd_ifu_valid;
         bse_ifu_rsp_ready = ifu_in_ready;
         ext_ifu_rsp_ready = ifu_in_ready && !bse_ifu_rsp_valid;
 
@@ -396,7 +396,7 @@ module LSU (
     always_comb begin
         wbu_in_valid = bse_xiu_rsp_valid || ext_xiu_rsp_valid || urt_xiu_rsp_valid;
         wbu_in_data = bse_xiu_rsp_valid ? bse_xiu_rsp_data : ext_xiu_rsp_valid ? ext_xiu_rsp_data : urt_xiu_rsp_data;
-        wbu_in_ready = !rst && !skd_wbu_valid;
+        wbu_in_ready = !skd_wbu_valid;
         bse_xiu_rsp_ready = wbu_in_ready;
         ext_xiu_rsp_ready = wbu_in_ready && !bse_xiu_rsp_valid;
         urt_xiu_rsp_ready = wbu_in_ready && !bse_xiu_rsp_valid && !ext_xiu_rsp_valid;
