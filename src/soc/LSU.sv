@@ -311,21 +311,19 @@ module LSU (
             reg_xiu_req_valid <= 1'b0;
             reg_xiu_req_data  <= '0;
         end
-        else begin
-            if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
-                reg_xiu_req_valid <= XIU_LSU_valid;
-                if (XIU_LSU_valid) begin
-                    reg_xiu_req_data <= XIU_LSU_data;
-                end
+        else if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
+            reg_xiu_req_valid <= XIU_LSU_valid;
+            if (XIU_LSU_valid) begin
+                reg_xiu_req_data <= XIU_LSU_data;
             end
-            else if (reg_xiu_store && reg_xiu_req_data.Rs2.byp != BypRdy) begin
-                // Store data still pending: latch the matching ALU/MUL/LSU
-                // writeback into the request slot so a busy target cannot
-                // make us miss the bypass window.
-                rs2_byp              = lsu_rs2_bypass(reg_xiu_req_data.Rs2);
-                reg_xiu_req_data.Rs2 <= rs2_byp;
-                reg_xiu_req_data.data <= rs2_byp.rdata;
-            end
+        end
+        else if (reg_xiu_store && reg_xiu_req_data.Rs2.byp != BypRdy) begin
+            // Store data still pending: latch the matching ALU/MUL/LSU
+            // writeback into the request slot so a busy target cannot make
+            // us miss the bypass window.
+            rs2_byp              = lsu_rs2_bypass(reg_xiu_req_data.Rs2);
+            reg_xiu_req_data.Rs2 <= rs2_byp;
+            reg_xiu_req_data.data <= rs2_byp.rdata;
         end
     end
 
