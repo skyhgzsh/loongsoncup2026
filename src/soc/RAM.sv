@@ -151,6 +151,7 @@ module RAM (
 
     logic RAM_ing_ready;
     logic ing_RAM_shake;
+    logic rst_done;
 
     logic req_rsp_valid;
     logic rsp_valid;
@@ -159,6 +160,14 @@ module RAM (
 
     data_t req_tdata;
     data_t req_odata;
+
+    // A registered "reset complete" flag keeps the high-fanout reset out of
+    // the combinational issue/ready logic.  The controllers simply start one
+    // cycle after reset deasserts.
+    always_ff @(posedge clk) begin : rst_ff
+        if (rst) rst_done <= 1'b0;
+        else rst_done <= 1'b1;
+    end
 
     always_comb begin
         hold_full   = hold1_valid;
@@ -172,7 +181,7 @@ module RAM (
 
         tmp_state = req_state && !req_end;
 
-        RAM_ing_ready = !rst && !tmp_state;
+        RAM_ing_ready = rst_done && !tmp_state;
         ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;
 
         // Two response slots always absorb the single outstanding read, so
@@ -181,7 +190,7 @@ module RAM (
         rsp_full = rsp_valid && rsp1_valid;
 
         RAM_IFU_ready = RAM_ing_ready && !rsp_full;
-        RAM_XIU_ready = !rst && !IFU_RAM_valid && !hold_full &&
+        RAM_XIU_ready = rst_done && !IFU_RAM_valid && !hold_full &&
             (XIU_RAM_data.op[2] || !rsp_full);
         hold_push = RAM_XIU_ready && XIU_RAM_valid && !hold_direct;
 
