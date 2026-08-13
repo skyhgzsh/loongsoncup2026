@@ -79,6 +79,7 @@ package BUS;
         logic [2:0]  OpSub;
         logic [20:0] imm;
         PC_t         PC;
+        logic        imm_zero;
 `ifdef SIMU
         Commit_t     Commit;
 `endif

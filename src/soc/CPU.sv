@@ -114,6 +114,10 @@ module CPU (
     logic     xiu_lsu_valid;
     XIU_LSU_t xiu_lsu_data;
     logic     lsu_xiu_ready;
+
+    logic     rfu_lsu_valid;
+    RFU_XIU_t rfu_lsu_data;
+    logic     lsu_rfu_ready;
     logic     lsu_wbu_valid;
     WBU_t     lsu_wbu_data;
     logic     wbu_lsu_ready;
@@ -190,6 +194,9 @@ module CPU (
         .RRU_IXU_valid(rru_ixu_valid),
         .RRU_IXU_data (rru_ixu_data),
         .IXU_RRU_ready(ixu_rru_ready),
+        .RFU_LSU_valid(rfu_lsu_valid),
+        .RFU_LSU_data (rfu_lsu_data),
+        .LSU_RFU_ready(lsu_rfu_ready),
         .rau_reg_valid(rau_reg_valid),
         .rau_reg_data (rau_reg_data),
         .rau_skd_valid(rau_skd_valid),
@@ -264,6 +271,9 @@ module CPU (
         .XIU_LSU_valid(xiu_lsu_valid),
         .XIU_LSU_data (xiu_lsu_data),
         .LSU_XIU_ready(lsu_xiu_ready),
+        .RFU_LSU_valid(rfu_lsu_valid),
+        .RFU_LSU_data (rfu_lsu_data),
+        .LSU_RFU_ready(lsu_rfu_ready),
         .LSU_WBU_valid(lsu_wbu_valid),
         .LSU_WBU_data (lsu_wbu_data),
         .WBU_LSU_ready(wbu_lsu_ready),

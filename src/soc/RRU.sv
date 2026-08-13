@@ -33,6 +33,15 @@ module RRU (
     output RFU_XIU_t RRU_IXU_data,
     input  logic     IXU_RRU_ready,
 
+    // Store fast path: a store whose address is resolved at the RFU level
+    // may be dispatched straight to the LSU while the BPU issue slot keeps
+    // issuing ALU/MUL work, as long as no older load or branch is queued
+    // ahead of it.  The LSU still latches a not-yet-ready rs2 via its own
+    // writeback bypass.
+    output logic     RFU_LSU_valid,
+    output RFU_XIU_t RFU_LSU_data,
+    input  logic     LSU_RFU_ready,
+
     output logic     rau_reg_valid,
     output RAU_RFU_t rau_reg_data,
     output logic     rau_skd_valid,
@@ -235,6 +244,7 @@ module RRU (
         res_RAU_RFU.OpSub = op.OpSub;
         res_RAU_RFU.imm   = op.imm;
         res_RAU_RFU.PC    = IFU_RRU_data.PC;
+        res_RAU_RFU.imm_zero = !(|op.imm);
 `ifdef SIMU
         res_RAU_RFU.Commit = IFU_RRU_data.Commit;
 `endif
@@ -423,8 +433,13 @@ module RRU (
                 reg_WBU_RRU       <= wbu_nxt;
             end
 
+            // CE-direct capture: the skid slot only ever receives a fresh
+            // writeback, so take it from the three-way selector without the
+            // recirculation mux on the datapath.
             skd_WBU_RRU_valid <= !wbu_out && wbu_in_buf;
-            skd_WBU_RRU       <= wbu_nxt;
+            if (!wbu_out && wbu_in_valid && wbu_in_ready && !skd_WBU_RRU_valid) begin
+                skd_WBU_RRU <= wbu_in_data;
+            end
         end
     end
 
@@ -441,6 +456,8 @@ module RRU (
 
     logic rs1_bypass;
     logic rs2_bypass;
+    logic store_fast;
+    logic older_ok;
 
     logic RFU_pwen;
     pgr_t RFU_pwaddr;
@@ -463,13 +480,23 @@ module RRU (
         rd_ready  = RAU_RFU_data.prd == 0 || RFU_state[RAU_RFU_data.prd] == WBU_state[RAU_RFU_data.prd];
 
         RFU_input_ready = !rst && reg_state == WORKING && !flush && !skd_RFU_BPU_valid;
-        RFU_RAU_ready   = RFU_input_ready && (!RAU_RFU_valid || rd_ready);
 
         rs1_bypass = WBU_RRU_data.prd != 0 && WBU_RRU_valid && WBU_RRU_data.prd == RAU_RFU_data.prs1;
         rs2_bypass = WBU_RRU_data.prd != 0 && WBU_RRU_valid && WBU_RRU_data.prd == RAU_RFU_data.prs2;
 
         res_RFU_BPU_valid = !rst && reg_state == WORKING && !flush && RAU_RFU_valid && rd_ready;
-        res_RFU_BPU_shake = res_RFU_BPU_valid && RFU_input_ready;
+
+        // A store may take the fast path only when no older load (memory
+        // order) or branch (a later flush would have to squash it) is queued
+        // in the RFU/BPU registers ahead of it.
+        older_ok = (!reg_RFU_BPU_valid ||
+                    (reg_RFU_BPU.Fu != FuLsu && reg_RFU_BPU.Fu != FuBju)) &&
+                   (!skd_RFU_BPU_valid ||
+                    (skd_RFU_BPU.Fu != FuLsu && skd_RFU_BPU.Fu != FuBju)) &&
+                   (!reg_BPU_IXU_valid ||
+                    (reg_BPU_IXU.Fu != FuLsu && reg_BPU_IXU.Fu != FuBju)) &&
+                   (!skd_BPU_IXU_valid ||
+                    (skd_BPU_IXU.Fu != FuLsu && skd_BPU_IXU.Fu != FuBju));
 
         res_RFU_BPU.ard    = RAU_RFU_data.ard;
         res_RFU_BPU.prd    = RAU_RFU_data.prd;
@@ -518,6 +545,21 @@ module RRU (
                 res_RFU_BPU.Rs2.rdata = 0;
             end
         endcase
+
+        // Decided only after the operand select above.  The address is
+        // ready exactly when the state/owner check resolves, which is the
+        // same condition Rs1.byp == BypRdy; using it directly keeps the
+        // RFU_owner[prs1] read off the store-fast valid chain.
+        store_fast = res_RFU_BPU_valid &&
+            RAU_RFU_data.Fu == FuLsu && RAU_RFU_data.OpSub[2] &&
+            RAU_RFU_data.imm_zero &&
+            (rs1_valid || rs1_bypass) && older_ok;
+
+        RFU_LSU_valid = store_fast && LSU_RFU_ready;
+        RFU_LSU_data  = res_RFU_BPU;
+
+        res_RFU_BPU_shake = res_RFU_BPU_valid &&
+            (RFU_input_ready || RFU_LSU_valid);
 
         unique case (reg_state)
             INITING: begin
@@ -647,13 +689,16 @@ module RRU (
 
     always_comb begin : rfu_skd_comb
         BPU_RFU_ready   = !rst && reg_state == WORKING && !flush && !skd_BPU_IXU_valid;
+        RFU_RAU_ready   = RFU_LSU_valid ||
+            (RFU_input_ready && (!RAU_RFU_valid || rd_ready));
         RFU_BPU_data    = reg_RFU_BPU;
         reg_RFU_BPU_cap = rfu_bypass(reg_RFU_BPU);
         skd_RFU_BPU_cap = rfu_bypass(skd_RFU_BPU);
 
         RFU_BPU_out = !reg_RFU_BPU_valid || BPU_RFU_ready;
         RFU_BPU_nxt = skd_RFU_BPU_valid ? skd_RFU_BPU_cap : res_RFU_BPU;
-        RFU_BPU_in  = skd_RFU_BPU_valid || res_RFU_BPU_valid;
+        RFU_BPU_in  = skd_RFU_BPU_valid ||
+            (res_RFU_BPU_valid && !RFU_LSU_valid);
     end
 
     always_ff @(posedge clk) begin : rfu_skd_ff
@@ -683,6 +728,8 @@ module RRU (
     logic     res_BPU_IXU_valid;
     RFU_XIU_t reg_BPU_IXU_cap;
     RFU_XIU_t skd_BPU_IXU_cap;
+    (* max_fanout = 12 *) logic [31:0] cap_rs1_rdata;
+    (* max_fanout = 12 *) logic [31:0] cap_rs2_rdata;
     logic     BPU_IXU_out;
     logic     BPU_IXU_in;
     RFU_XIU_t BPU_IXU_nxt;
@@ -737,7 +784,15 @@ module RRU (
         reg_BPU_IXU_cap = bpu_fu_bypass(reg_BPU_IXU);
         skd_BPU_IXU_cap = bpu_fu_bypass(skd_BPU_IXU);
 
-        RRU_IXU_data = reg_BPU_IXU_cap;
+        // Split the operand data onto attributed low-fanout nets so the tool
+        // replicates the Fu-bypass mux drivers instead of routing one
+        // high-fanout tree into every ALU/shifter/AGU/MUL sink.
+        cap_rs1_rdata = reg_BPU_IXU_cap.Rs1.rdata;
+        cap_rs2_rdata = reg_BPU_IXU_cap.Rs2.rdata;
+
+        RRU_IXU_data          = reg_BPU_IXU_cap;
+        RRU_IXU_data.Rs1.rdata = cap_rs1_rdata;
+        RRU_IXU_data.Rs2.rdata = cap_rs2_rdata;
 
         BPU_IXU_out = !reg_BPU_IXU_valid || IXU_RRU_ready;
         BPU_IXU_nxt = skd_BPU_IXU_valid ? skd_BPU_IXU_cap : res_BPU_IXU;

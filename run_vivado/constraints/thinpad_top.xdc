@@ -214,3 +214,11 @@ set pure_input_ports [get_ports -quiet {
 
 # set_max_delay $io_input_budget -datapath_only -from $io_ports -to $soc_clk
 # set_max_delay $pure_input_budget -datapath_only -from $pure_input_ports -to $soc_clk
+
+# The BPU operand-bypass selects drive all 32 bits of each operand mux; their
+# fanout nets dominate the BPU-reg -> ALU/shifter -> WBU setup paths.  Let the
+# tool replicate the select registers so each copy drives a short local net.
+set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_reg[Rs1][byp][0]/Q}]]
+set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_reg[Rs1][byp][1]/Q}]]
+set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_reg[Rs2][byp][0]/Q}]]
+set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_reg[Rs2][byp][1]/Q}]]

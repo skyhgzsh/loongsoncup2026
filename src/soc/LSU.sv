@@ -28,6 +28,13 @@ module LSU (
     input  XIU_LSU_t XIU_LSU_data,
     output logic     LSU_XIU_ready,
 
+    // RFU store fast path: the raw renamed store flows straight to the LSU;
+    // the request is assembled here so the address adder and payload muxing
+    // stay out of the RRU's execute-critical region.
+    input  logic     RFU_LSU_valid,
+    input  RFU_XIU_t RFU_LSU_data,
+    output logic     LSU_RFU_ready,
+
     output logic LSU_WBU_valid,
     output WBU_t LSU_WBU_data,
     input  logic WBU_LSU_ready,
@@ -106,6 +113,18 @@ module LSU (
     logic      reg_xiu_req_ready_to_mem;
     Rsrc_t     rs2_byp;
 
+    logic     lsu_eff_valid;
+    XIU_LSU_t lsu_eff_data;
+
+    // Registered fast-path slot: the renamed store parks here for one cycle
+    // while younger ALU/MUL work keeps issuing, then merges into the request
+    // slot.  This moves the RFU -> LSU combinational tail (the merge mux and
+    // the writeback compare) off the rename read path.
+    logic     reg_fast_valid;
+    XIU_LSU_t reg_fast_data;
+    XIU_LSU_t fast_asm;
+    Rsrc_t    fast_rs2_byp;
+
     // A store's rs2 may arrive after issue: absorb the writeback that
     // produces it (ALU/MUL/LSU) while the request waits in the LSU slot.
     function automatic Rsrc_t lsu_rs2_bypass(input Rsrc_t rs2);
@@ -130,11 +149,42 @@ module LSU (
     endfunction
 
     always_comb begin
+        // Assemble the RFU fast-path packet (plain field selection).
+        fast_asm = '0;
+        fast_asm.op     = OpLsu_t'(RFU_LSU_data.OpSub);
+        fast_asm.addr   = RFU_LSU_data.Rs1.rdata[ADDR_H:0];
+        fast_asm.data   = RFU_LSU_data.Rs2.rdata;
+        fast_asm.Rs2    = RFU_LSU_data.Rs2;
+        fast_asm.prd    = RFU_LSU_data.prd;
+        fast_asm.old_wd = RFU_LSU_data.old_wd;
+`ifdef SIMU
+        fast_asm.Commit      = RFU_LSU_data.Commit;
+        fast_asm.Commit.addr = RFU_LSU_data.Rs1.rdata;
+        fast_asm.Commit.len  = RFU_LSU_data.OpSub[1] ? 3'd4 : 3'd1;
+        fast_asm.Commit.wen  = RFU_LSU_data.OpSub[2];
+        fast_asm.Commit.sign = OpLsu_t'(RFU_LSU_data.OpSub) == LsuLdB;
+        fast_asm.Commit.data = RFU_LSU_data.Rs2.rdata;
+        fast_asm.Commit.rd   = RFU_LSU_data.ard;
+`endif
+
+        fast_rs2_byp = lsu_rs2_bypass(fast_asm.Rs2);
+
+        // The fast-path slot and the issue slot are mutually exclusive in
+        // practice (the fast path only fires while the BPU slot holds
+        // non-memory work), and the registered fast slot wins the merge so
+        // a younger XIU load can never overtake the parked store.
+        lsu_eff_valid = XIU_LSU_valid || reg_fast_valid;
+        lsu_eff_data = '0;
+        if (reg_fast_valid) lsu_eff_data = reg_fast_data;
+        else                lsu_eff_data = XIU_LSU_data;
+
+        LSU_RFU_ready = !rst && !reg_fast_valid;
+
         ifu_dom     = {2'b0, IFU_LSU_data.addr[ADDR_DOM_L]};
         ifu_is_base = ifu_dom == BSE_DOM;
         ifu_is_ext  = ifu_dom == EXT_DOM;
 
-        xiu_dom     = XIU_LSU_data.addr[ADDR_DOM_H:ADDR_DOM_L];
+        xiu_dom     = lsu_eff_data.addr[ADDR_DOM_H:ADDR_DOM_L];
         xiu_is_base = xiu_dom == BSE_DOM;
         xiu_is_ext  = xiu_dom == EXT_DOM;
         xiu_is_uart = xiu_dom == URT_DOM;
@@ -303,7 +353,29 @@ module LSU (
         reg_xiu_req_accept = reg_xiu_req_valid && reg_xiu_req_ready_to_mem &&
             ((reg_xiu_is_base && bse_xiu_req_ready) || (reg_xiu_is_ext && ext_xiu_req_ready) ||
              (reg_xiu_is_uart && urt_xiu_req_ready));
-        LSU_XIU_ready = !rst && (!reg_xiu_req_valid || reg_xiu_req_accept);
+        LSU_XIU_ready = !rst && !reg_fast_valid &&
+            (!reg_xiu_req_valid || reg_xiu_req_accept);
+    end
+
+    always_ff @(posedge clk) begin : fast_ff
+        if (rst) begin
+            reg_fast_valid <= 1'b0;
+        end
+        else begin
+            if (RFU_LSU_valid) begin
+                reg_fast_valid <= 1'b1;
+            end
+            else if (reg_fast_valid && (!reg_xiu_req_valid || reg_xiu_req_accept)) begin
+                reg_fast_valid <= 1'b0;
+            end
+
+            // Data is captured unconditionally (validity gates consumption),
+            // with the writeback bypass applied at this edge so a producer
+            // that broadcasts in the same cycle as rename is not lost.
+            reg_fast_data      <= fast_asm;
+            reg_fast_data.Rs2  <= fast_rs2_byp;
+            reg_fast_data.data <= fast_rs2_byp.rdata;
+        end
     end
 
     always_ff @(posedge clk) begin
@@ -312,9 +384,15 @@ module LSU (
             reg_xiu_req_data  <= '0;
         end
         else if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
-            reg_xiu_req_valid <= XIU_LSU_valid;
-            if (XIU_LSU_valid) begin
-                reg_xiu_req_data <= XIU_LSU_data;
+            reg_xiu_req_valid <= lsu_eff_valid;
+            if (lsu_eff_valid) begin
+                reg_xiu_req_data <= lsu_eff_data;
+                // Apply the live writeback bypass at the capture edge, so a
+                // store whose data producer fires this same cycle does not
+                // miss the latch window on the following cycle.
+                rs2_byp              = lsu_rs2_bypass(lsu_eff_data.Rs2);
+                reg_xiu_req_data.Rs2 <= rs2_byp;
+                reg_xiu_req_data.data <= rs2_byp.rdata;
             end
         end
         else if (reg_xiu_store && reg_xiu_req_data.Rs2.byp != BypRdy) begin

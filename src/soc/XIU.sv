@@ -235,8 +235,14 @@ module XIU (
                 reg_WBU_data  <= xiu_wbu_nxt;
             end
 
+            // CE-direct capture: the skid slot only ever receives a fresh
+            // ALU/link result, so take its data straight off the combinational
+            // result path.  Removing the recirculation mux shortens the
+            // BPU-reg -> ALU -> WBU-skid setup path by one LUT level.
             skd_WBU_valid <= !xiu_wbu_out && xiu_wbu_in;
-            skd_WBU_data  <= xiu_wbu_nxt;
+            if (!xiu_wbu_out && wbu_new_valid && !skd_WBU_valid) begin
+                skd_WBU_data <= wbu_new_data;
+            end
 
             // "Issued a BJU" and its payload are registered separately.
             flush_q      <= issue && is_bju;

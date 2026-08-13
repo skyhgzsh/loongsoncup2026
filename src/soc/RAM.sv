@@ -148,6 +148,15 @@ module RAM (
     logic RAM_ing_ready;
     logic ing_RAM_shake;
 
+    // Registered IFU refill request.  The instruction cache's refill state
+    // used to gate the SRAM arbitration combinationally, which pulled the
+    // IFU -> RAM-controller distance onto every req_* setup path.  Parking
+    // the request in this register cuts that chain; the arbitration muxes
+    // now read a local register, and only the capture hop crosses the chip.
+    logic     reg_ifu_valid;
+    IFU_RAM_t reg_ifu_data;
+    logic     ifu_pop;
+
     logic req_rsp_valid;
     logic req_rsp_store;
     logic rsp_state;
@@ -156,23 +165,26 @@ module RAM (
     data_t req_odata;
 
     always_comb begin
+        ifu_pop = reg_ifu_valid && RAM_ing_ready;
+        RAM_IFU_ready = !rst && (!reg_ifu_valid || ifu_pop);
+
         hold_full   = hold1_valid;
-        hold_pop    = !tmp_state && !IFU_RAM_valid && hold_valid;
-        hold_direct = !tmp_state && !IFU_RAM_valid && !hold_valid;
-        hold_push   = !rst && !IFU_RAM_valid && !hold_full &&
+        hold_pop    = !tmp_state && !reg_ifu_valid && hold_valid;
+        hold_direct = !tmp_state && !reg_ifu_valid && !hold_valid;
+        hold_push   = !rst && !reg_ifu_valid && !hold_full &&
             XIU_RAM_valid && !hold_direct;
 
-        ing_is_hold = hold_valid && !IFU_RAM_valid;
+        ing_is_hold = hold_valid && !reg_ifu_valid;
 
-        ing_RAM_valid = IFU_RAM_valid || ing_is_hold || (XIU_RAM_valid && !tmp_state);
-        ing_RAM_oplsu = IFU_RAM_valid ? LsuLdW :
+        ing_RAM_valid = reg_ifu_valid || ing_is_hold || (XIU_RAM_valid && !tmp_state);
+        ing_RAM_oplsu = reg_ifu_valid ? LsuLdW :
             (ing_is_hold ? OpLsu_t'(hold_data.op) : OpLsu_t'(XIU_RAM_data.op));
-        ing_RAM_addr = IFU_RAM_valid ? IFU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
+        ing_RAM_addr = reg_ifu_valid ? reg_ifu_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
             (ing_is_hold ? hold_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
              XIU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L]);
         ing_RAM_data = ing_is_hold ? hold_wdata : XIU_RAM_data.data;
-        ing_RAM_src = !IFU_RAM_valid;
-        ing_RAM_shift = IFU_RAM_valid ? 2'b0 :
+        ing_RAM_src = !reg_ifu_valid;
+        ing_RAM_shift = reg_ifu_valid ? 2'b0 :
             (ing_is_hold ? hold_data.addr[1:0] : XIU_RAM_data.addr[1:0]);
         ing_RAM_wshift = ing_is_hold ? 2'b0 : XIU_RAM_data.addr[1:0];
         ing_RAM_prd = ing_is_hold ? hold_data.prd : XIU_RAM_data.prd;
@@ -188,8 +200,7 @@ module RAM (
         RAM_ing_ready = !rst && !tmp_state;
         ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;
 
-        RAM_IFU_ready = RAM_ing_ready;
-        RAM_XIU_ready = !rst && !IFU_RAM_valid && !hold_full;
+        RAM_XIU_ready = !rst && !reg_ifu_valid && !hold_full;
 
         req_tdata = ram_data >> {req_shift, 3'b0};
         unique0 case (req_oplsu[1:0])
@@ -245,7 +256,7 @@ module RAM (
                         req_prd    <= ing_RAM_prd;
                         req_old_wd <= ing_RAM_old_wd;
 `ifdef SIMU
-                        req_Commit <= IFU_RAM_valid ? IFU_RAM_data.Commit :
+                        req_Commit <= reg_ifu_valid ? reg_ifu_data.Commit :
                             (ing_is_hold ? hold_data.Commit : XIU_RAM_data.Commit);
 `endif
                     end
@@ -260,6 +271,19 @@ module RAM (
                     end
                 end
             endcase
+        end
+    end
+
+    always_ff @(posedge clk) begin : ifu_req_ff
+        if (rst) begin
+            reg_ifu_valid <= 1'b0;
+        end
+        else if (IFU_RAM_valid && RAM_IFU_ready) begin
+            reg_ifu_valid <= 1'b1;
+            reg_ifu_data  <= IFU_RAM_data;
+        end
+        else if (ifu_pop) begin
+            reg_ifu_valid <= 1'b0;
         end
     end
 
