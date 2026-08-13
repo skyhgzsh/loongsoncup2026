@@ -218,12 +218,14 @@ module EXT (
 
         always_ff @(posedge clk) begin
             // One merged write keeps the valid plane a one-write-port BRAM:
-            // the INITING walk or a normal cache update, never both.
-            if (ext_state == INITING) begin
-                c_valid[init_cnt] <= 1'b0;
+            // the INITING walk or a normal cache update, never both.  Two
+            // separate if branches would make Vivado reject ram_style and
+            // infer the plane as distributed RAM.
+            if ((ext_state == INITING) || (wr_en && wr_sel == GEN_S)) begin
+                c_valid[(ext_state == INITING) ? init_cnt : wr_row] <=
+                    (ext_state == INITING) ? 1'b0 : wr_line[34];
             end
-            else if (wr_en && wr_sel == GEN_S) begin
-                c_valid[wr_row] <= wr_line[34];
+            if (wr_en && wr_sel == GEN_S) begin
                 c_tag1[wr_row] <= wr_line[33];
                 c_tag0[wr_row] <= wr_line[32];
             end
