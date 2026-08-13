@@ -349,6 +349,22 @@ design (43,247,679 cycles) recovered ~2.7M more cycles, mostly crypto,
 but its pending-age/write-queue control and 280-BRAM placement failed
 timing.
 
+Timing result (179.6 MHz, this simplified control): WNS -1.623 ns, TNS
+-1882 ns.  The worst path is the SRAM controller's own req_cyc ->
+req_wdata register pair (5 logic levels, 86.6% route), i.e. the 280
+BRAM36s (77% of the device) displace the marginal baseline placement
+rather than the cache decision itself.  Achievable frequency is roughly
+179.6 * 5.568 / (5.568 + 1.623) = 139 MHz, far below the 177 MHz
+break-even, so the 1 MiB cache is a net loss at every frequency - the
+same conclusion as the full speculative design.  Two more probes were
+made and reverted: (1) removing the +1-cycle miss gate with a 1 ns access
+delay on the SRAM model recovered only ~21K cycles (crypto's dependency
+stalls already hide that cycle), and (2) a direct issue path for loads
+races the LSU handshake in Verilator and corrupts matrix.  The cache
+direction is reverted back to the 179.6 MHz two-entry-buffer baseline;
+the merged-write INITING state machine and store-direct issue remain
+recorded here for any future smaller-cache revisit.
+
 ## Follow-up on the store buffer and the ALU path
 
 - **Store buffer re-applied (190602 snapshot)**: cycles stream 4,325,504
