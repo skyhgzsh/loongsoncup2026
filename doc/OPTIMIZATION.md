@@ -301,6 +301,15 @@ reseeds placement.
 - **Baseline cycle correction**: current HEAD measures stream 4,718,719,
   matrix 8,784,894, mixed 426,625, crypto 31,457,521 (total 45,387,759),
   marginally better than the 45,392,629 logged for 7e15c0b.
+- **EXT SRAM controller pblock**: the baseline's slowest path is the EXT
+  controller's rsp_state -> req_be_n loop (FSM placed at X0-1Y57-94 while
+  its control-pin IOB registers sit at X0Y112).  A pblock pulling
+  u_CPU/u_LSU/u_EXT/u_RAM to SLICE_X0Y60:SLICE_X15Y125 improved the
+  post-place estimate (+0.073 -> +0.090) but degraded routing to
+  -0.209, and the failing path moved to the *BSE* controller's
+  LSU -> req_be_n (the unconstrained neighbor shifted).  The whole
+  design sits at the wall: every placement intervention just moves the
+  bottleneck to the next controller.  Reverted.
 - Implement a small ExtRAM write-through cache for matrix C/A reuse.
 - Revisit a register-bounded store buffer for stream IPC 1.
 - Re-run the official frequency sweep for every candidate and only accept
