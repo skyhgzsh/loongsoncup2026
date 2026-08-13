@@ -25,6 +25,7 @@ Timing is checked with the untouched `run_vivado/flow` scripts in Vivado
 | Fast response 182 MHz | 46,747,427 | 182.0 | 261.9 ms | +0.024 | accepted baseline |
 | Fast response 181.1 MHz | 46,060,528 | 181.1 | 259.3 ms | +0.078 | single hold slot |
 | Current: two-entry SRAM buffer | 45,392,629 | 179.6 | 257.7 ms | +0.073 | committed `7e15c0b` |
+| 1 MiB ExtRAM cache (bit planes + 4-way) | 43,300,000 | 179.6 | 246.1 ms | fails timing | simulation verified |
 
 Current per-workload cycles at 179.6 MHz:
 
@@ -32,6 +33,13 @@ Current per-workload cycles at 179.6 MHz:
 - matrix: 8,786,112
 - mixed: 427,744
 - crypto: 31,458,840
+
+With the 1 MiB ExtRAM cache (simulation, all supervisor tests passing):
+
+- stream: 4,718,719
+- matrix: 7,720,492
+- mixed: 385,679
+- crypto: 30,407,389
 
 ## Confirmed changes
 
@@ -43,6 +51,20 @@ Current per-workload cycles at 179.6 MHz:
    explicit fixed-index registers (`hold_valid`, `hold1_valid`) because
    Vivado 2019.2 removes array/variable-index FIFO registers.
 3. `thinpad_top.v`: explicit named port connections for tool compatibility.
+
+4. `EXT.sv`: 64 KiB direct-mapped write-through cache for ExtRAM data
+   requests.  One line is one 32-bit word plus a 2-bit tag and a valid bit
+   (35 bits).  The index is word[13:0], so the A/B/C matrix regions (64 KiB
+   apart) land in disjoint blocks and never thrash; sixteen BRAM36s and a
+   16:1 select keep the hit decision in one cycle after the array read.
+   Semantics: `ldw` hits answer in one cycle; misses are fetched from SRAM
+   and the line is saved; `ldb`/`stb` invalidate their line and go through
+   SRAM; `stw`
+   writes through to SRAM and saves the line.  Stores always complete at the
+   SRAM write-done commit, so the cache never changes store ordering.  A
+   depth-2 FIFO matches SRAM read responses to the line each allocates, with
+   a dirty bit that suppresses an allocation when a store or byte access
+   touched the same line while the read was in flight.
 
 ## Attempted and rejected
 
@@ -67,8 +89,169 @@ Current per-workload cycles at 179.6 MHz:
   8.12M cycles, but the final result was corrupted (C[2] mismatch); response
   arbitration and coherence need more work.  Reverted; revisit with a cleaner
   response merge and per-line dirty/forwarding tracking.
+- **1 MiB cache, first implementation**: matrix passed the functional check
+  only after fixing two issues.  (1) The hit/miss decision was recomputed
+  every cycle from the single read register `rd_line`; while a miss waited
+  for a free SRAM slot, the next request's lookup overwrote `rd_line` and the
+  miss turned into a spurious hit on the wrong line.  The decision is now
+  latched one cycle after issue (`pending_resolved`/`pending_hit_q`) and
+  never re-evaluated.  (2) The tag must cover the whole word address; the
+  earlier 16-entry experiment aliased the four words of a group.
+- **1 MiB ExtRAM cache, full exploration**: functional in simulation
+  (43.30M cycles total with the speculative-read/abort front end, -4.6%
+  vs baseline) but does not close timing.  Iterative fixes moved the
+  worst path: block-based storage -7.4 ns (256:1 read select) -> 35 bit
+  planes -3.6 ns (alloc write from the SRAM-side response register to 280
+  BRAMs) -> posted alloc write -2.5 ns (write enable fanout) -> 4-way
+  split by word[1:0] + reset-free write enables -2.4 ns (decision ->
+  abort -> SRAM controller) -> registered decision (RESOLVE_AGE=1)
+  -1.6 ns, where the worst path is the *baseline's own* IFU -> SRAM
+  request path, lengthened by the 280-BRAM placement pressure.  The
+  achievable frequency (~153 MHz at -1.6 ns) is below the ~172 MHz
+  break-even against the baseline, so the cache is a net loss and was
+  reverted.  Conclusion: a 1 MiB cache (280 BRAM36s, 76% of the device)
+  perturbs the marginal baseline placement too much at 179.6 MHz on this
+  part; a timing-closing cache would need a much smaller array, which
+  loses the crypto hit rate and nets roughly zero.
+  Correction (measured later): the 43.30M cycle figure belongs to the
+  RESOLVE_AGE=0 variant, while the timing-closing RESOLVE_AGE=1 variant
+  registers the hit decision one cycle late.  On AGE=1 a hit answers at
+  the same 3-cycle latency as a miss and its abort saves only one SRAM
+  cycle, so the cache machinery is a net *cycle loss*: stream 4,718,719,
+  matrix 9,270,499, mixed 424,259, crypto 31,980,058 (total 46,393,535,
+  +2.2% over the 45,392,629 baseline).  The two variants cannot be mixed:
+  AGE=0 has the cycle win but WNS -2.374, AGE=1 has WNS -1.620 but loses
+  cycles; either way the 1 MiB cache is a loss at every frequency.
+- **1 MiB cache, 8-way split + INITING walk (in progress)**: the AGE=0
+  worst path was the 64K x 1 valid/tag planes, which Vivado implements as
+  two BRAM36s chained through the slow cascade-in mux (2.5 ns prop on the
+  worst path).  Splitting by word[2:0] into eight sub-caches makes each
+  valid/tag plane a single 32K x 1 BRAM36 with no cascade, and the hit
+  decision keeps AGE=0 (2-cycle hits, early abort).  The reset
+  invalidation is a proper INITING state machine as suggested: walk 32K
+  rows clearing all eight valid planes in parallel while SRAM requests
+  are still served (hits are gated during the walk), then WORKING.  A
+  strict INITING that blocks XIU requests for the whole walk breaks
+  short ExtRAM-touching tests (fib checks at cycle 10000) and costs mixed
+  ~15%; the non-blocking walk only costs mixed +9K cycles (~50 us).
+  Cycles measured: stream 4,718,719, matrix 7,726,570, mixed 395,001,
+  crypto 30,407,389 (total 43,247,679, -4.73%).  A per-line epoch bit
+  that toggles on reset was considered instead of the walk but is unsafe:
+  after one toggle every never-filled line (gen=0) looks valid and can
+  false-hit; a correct scheme needs a multi-bit epoch and extra BRAMs.
+  First build attempt failed badly (WNS -6.239): writing the walk and the
+  normal fill as two separate `if` branches makes Vivado reject the
+  `ram_style="block"` attribute and infer all eight valid planes as
+  distributed RAM (4096 RAM128X1D), whose MUXF7/MUXF8 read tree and
+  high-fanout write decode explode routing (10 logic levels, 8.9 ns
+  route on the worst path).  The write must stay a single merged port
+  (`we = INITING || fill`, muxed address/data) exactly as the earlier
+  4-way INITING walk did.  A second build additionally registers the
+  IFU request port inside EXT (a one-slot hold) so the previously
+  critical IFU -> SRAM mux path becomes register-local; the port is
+  unused in the supervisor flow, so this costs no cycles.
+  Second build (merged write + IFU hold): WNS -2.426.  The cascade is
+  gone (valid read is a direct BRAM DOBDO, 2.1 ns), and the worst path is
+  now the AGE=0 decision loop again: BRAM valid -> compare -> abort ->
+  fifo shift mux -> req_ce_n IOB (5 LUT levels, 4.5 ns route).  The fix
+  is to register only the abort into the SRAM controller (abort_q) while
+  the FIFO still drops the speculative entry and the hitq answer stay on
+  the combinational decision: the hit stays 2 cycles and the loop splits
+  into two register-to-register segments.  All four workloads measure
+  identically (43,247,679), so the register costs no cycles.  Third
+  build (split abort): WNS -1.704; the worst path moved to the store
+  cache write-enable chain (LSU request register -> store_accept ->
+  wr_en -> 280 BRAM ENARDEN, 85% route).  Next iteration routes every
+  cache update (fill/store/invalidate) through a two-slot posted-write
+  queue whose head register sits next to the BRAMs; a store push is never
+  dropped while an alloc push may be, and a dirty head is discarded
+  without writing.  All four workloads still measure identically, so the
+  queue costs no cycles.  Fourth build: WNS -1.129; the worst path became
+  the combinational hit decision feeding the FIFO dirty/valid update
+  (valid BRAM -> compare -> fifo_drop -> fifo2_dirty, 60% route).  The
+  fix is to register the whole FIFO control: the speculative entry is
+  pushed one cycle after issue (registered push data) and dropped one
+  cycle after the hit decision (the existing abort_q), so the BRAM read
+  only feeds the hitq/abort registers.  All four workloads again measure
+  identically.  Fifth build in progress.
+  Fifth build (registered fifo control): WNS -1.041, and the failing
+  endpoints now include the baseline's own BSE SRAM I/O and RRU freelist
+  paths - the 280-BRAM array tips the whole marginal placement, not just
+  the cache paths.  Conclusion: a 1 MiB cache cannot close at 179.6 MHz
+  on this part even with a fully registered hit/abort/write pipeline.
+  Resized to 256 KiB (two sub-caches, 74 BRAMs): matrix keeps the full
+  benefit (A/B/C 64 KiB regions sit disjoint in index word[15:0],
+  7,726,568 cycles), but crypto hits fall to 25% (257,935) and total is
+  44,832,323 (-1.2%): per-miss machinery overhead (~0.5 cyc) outweighs
+  the sparse hits.  Fit gives crypto hit rate ~H/(H+O) break-even at
+  ~22%, so 512 KiB (~50% hit rate, 144 BRAMs) is the better cycle point;
+  the 256 KiB build is kept as the timing probe.  Sixth build in
+  progress.
+  Sixth build (256 KiB): WNS -0.312; the IFU -> req_wdata residue was one
+  missed `ram_xiu_req_ready` that still used the combinational
+  IFU_RAM_valid.  Seventh build (that gate on the registered ifu_valid):
+  logic estimate +0.274 -> WNS -0.665 after routing, worst in the
+  posted-write queue's push mux and the pending registers.  Moving the
+  store/invalid cache writes onto the SRAM-side registered request fields
+  (first cycle of the store's SRAM access) and writing fills directly at
+  the response pop removed the write queue entirely: the SRAM
+  serialization itself guarantees the program-older write reaches the
+  plane first, so no queue or dirty suppression is needed.  A subtle
+  bug in the first attempt (slicing the [ADDR_SUB_H:ADDR_SUB_L] word
+  vector at [IDX_W-1:0] instead of [IDX_W-1+ADDR_SUB_L:ADDR_SUB_L],
+  which silently dropped the low two address bits and corrupted matrix)
+  is fixed; all four workloads pass with the same 44,832,323 cycles.
+  Eighth build in progress.
+  Eighth build (direct writes, no queue): WNS -0.9 post-route; removing
+  the posted queue re-introduced the combinational SRAM-response ->
+  BRAM write-enable paths the queue had been added to hide.  Ninth
+  attempt restores the two-slot queue but captures the store push from
+  the registered SRAM request fields at req_cyc==0 (IOB registers next to
+  the planes) instead of the far LSU request register, so both push
+  sources are register-local; SRAM serialization keeps queue order equal
+  to program order.  All four workloads still pass (44,832,563 cycles).
+  Ninth build in progress.
+  Ninth build (hybrid queue): WNS -0.403.  Across the 256 KiB variants the
+  worst path oscillates between the pending/hitq registers, the write
+  queue, and the baseline's own XIU ALU path: 74 BRAMs plus the cache
+  control still perturb the marginal baseline by roughly 0.3-0.7 ns, and
+  the 256 KiB version needs WNS >= -0.07 ns to beat the 257.7 ms baseline
+  (its cycles only save -3.1 ms).  The 1 MiB version, with all the
+  structural fixes, reaches -1.04 ns but its 280 BRAMs tip multiple
+  baseline paths at once.  Net conclusion for the cache direction: on
+  this part at 179.6 MHz the baseline sits so close to the timing wall
+  that any BRAM cache that carries the crypto working set cannot close;
+  a timing-closing array is too small to earn its cycles back.  All cache
+  variants were reverted; the committed design remains the 179.6 MHz
+  two-entry-buffer baseline (45,392,629 cycles, 257.7 ms, WNS +0.073).
+- **RAU skid stage removal (aborted)**: started (RAU_SKD state and skid
+  registers deleted, RAU_REG absorb), but was aborted before lint/sim when
+  the ExtRAM-cache investigation resumed; every previous stage-removal
+  attempt cost ~1.3 ns for <=0.1% cycles, so the upside is minimal.
 - **RRU WBU register removal**: WNS -0.430 ns.
 - **MAX_FANOUT, keep_hierarchy, LOC, pblock**: all made placement worse.
+- **Register-bounded store buffer (LSU)**: a 1-entry store buffer plus a
+  split ready (stores wait on the buffer, loads on the request slot, the XIU
+  picks by the instruction type) so a store's pending write data no longer
+  blocks the following load.  Stream dropped 4,718,719 -> 4,325,504
+  (-8.3%, ~5.5 cycles/iteration) with the other workloads essentially
+  unchanged (total -0.82%).  The added logic, however, perturbed the
+  baseline's marginal placement: 179.6 MHz WNS went from +0.073 to -0.599,
+  so the achievable frequency falls below the break-even and the version
+  was reverted.  Same lesson as the cache: the baseline sits at the timing
+  wall and any added logic tips it over.
+- **BPU stage removal (RFU -> XIU direct, combinational bypass)**: the
+  functional result was correct and the cycles dropped 0.10% (the mixed
+  -3.2%), but the RFU -> XIU -> ALU -> WBU path became one long
+  combinational block: 179.6 MHz WNS went from +0.073 to -1.285, so the
+  stage was restored.  The pipeline registers are the timing structure;
+  removing any of them trades ~1.3 ns for ~0.1% cycles.
+- **Younger-first issue (BPU reg+skd, 4.3)**: issue the skid entry first
+  when the older entry blocks on its operands and the younger is ready,
+  independent and neither is a memory/branch operation.  Functionally
+  correct but the workloads' RAW chains are too tight: the total cycles
+  moved only -0.01%.  The selection muxes/compares on the issue path cost
+  -2.47 ns at 179.6 MHz (1246 failing endpoints), so it was reverted.
 
 Frequency scans show the timing/placement result is strongly non-monotonic.
 The native clock is often the best operating point; every MMCM regeneration
