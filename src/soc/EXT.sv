@@ -238,6 +238,8 @@ module EXT (
     logic [34:0] wr_line;
 
     logic load_issue;
+    logic store_direct;
+    logic req_is_store;
     logic alloc_post;
     logic store_write;
     logic ldb_inval;
@@ -252,6 +254,7 @@ module EXT (
         logic working;
         logic channel_ok;
         working = ext_state == WORKING;
+        req_is_store = XIU_RAM_data.op[2];
 
         // Every request is captured in FIFO order.  The port is busy only
         // for the in-flight SRAM access; queued requests wait at the head,
@@ -272,18 +275,28 @@ module EXT (
             (!hitq_valid || XIU_RAM_ready) &&
             (!ram_xiu_rsp_valid || XIU_RAM_ready) &&
             !req_rsp_valid;
+        // A store needs no speculative lookup, so it may issue straight from
+        // the XIU input when the queue is empty and the port is idle.  A
+        // queued head (iss_valid mirrors q_valid here) is always older and
+        // issues first, and the req_rsp_valid term keeps the store from
+        // switching the pins while a load response is still being captured.
+        store_direct = !rst && working && XIU_RAM_valid && req_is_store &&
+            RAM_ing_ready && !q_valid && !req_rsp_valid;
         q_pop = RAM_ing_ready && q_valid && channel_ok;
-        q_push = !rst && working && XIU_RAM_valid && !q_full;
-        RAM_XIU_ready = !rst && working && !q_full;
+        q_push = !rst && working && XIU_RAM_valid && !q_full &&
+            !store_direct;
+        RAM_XIU_ready = !rst && working && (store_direct || !q_full);
 
-        ing_RAM_valid = RAM_ing_ready && iss_valid && channel_ok;
-        ing_RAM_oplsu = OpLsu_t'(iss_oplsu);
-        ing_RAM_addr = iss_addr;
-        ing_RAM_data = iss_data.data;
+        ing_RAM_valid = store_direct || (RAM_ing_ready && iss_valid && channel_ok);
+        ing_RAM_oplsu = store_direct ?
+            OpLsu_t'(XIU_RAM_data.op) : OpLsu_t'(iss_oplsu);
+        ing_RAM_addr = store_direct ?
+            XIU_RAM_data.addr[ADDR_SUB_H:ADDR_SUB_L] : iss_addr;
+        ing_RAM_data = store_direct ? XIU_RAM_data.data : iss_data.data;
         ing_RAM_src  = 1'b1;
-        ing_RAM_shift = iss_shift;
-        ing_RAM_prd    = iss_prd;
-        ing_RAM_old_wd = iss_old_wd;
+        ing_RAM_shift = store_direct ? XIU_RAM_data.addr[1:0] : iss_shift;
+        ing_RAM_prd    = store_direct ? XIU_RAM_data.prd : iss_prd;
+        ing_RAM_old_wd = store_direct ? XIU_RAM_data.old_wd : iss_old_wd;
 
         req_rsp_store = req_rsp_valid && !rsp_state;
         req_end       = req_state &&
@@ -355,7 +368,8 @@ module EXT (
                         req_prd    <= ing_RAM_prd;
                         req_old_wd <= ing_RAM_old_wd;
 `ifdef SIMU
-                        req_Commit <= iss_Commit;
+                        req_Commit <= store_direct ?
+                            XIU_RAM_data.Commit : iss_Commit;
 `endif
                     end
                     else begin
