@@ -95,35 +95,33 @@ module LSU (
     logic      xiu_is_ext;
     logic      xiu_is_uart;
 
-    logic      reg_xiu_req_valid;
-    XIU_LSU_t  reg_xiu_req_data;
-    addr_dom_t reg_xiu_dom;
-    logic      reg_xiu_is_base;
-    logic      reg_xiu_is_ext;
-    logic      reg_xiu_is_uart;
-    logic      reg_xiu_req_accept;
-    logic      reg_xiu_store;
-    logic      reg_xiu_req_ready_to_mem;
-    logic      reg_xiu_dom_blocked;
-    Rsrc_t     rs2_byp;
+    // One request slot per memory domain.  Each slot holds its domain's
+    // request until the domain controller accepts it, and a store whose
+    // write data is still pending absorbs the ALU/MUL/LSU writeback inside
+    // its own slot.  A pending store therefore blocks only its own domain:
+    // the next load to a different domain (stream's BaseRAM read behind an
+    // ExtRAM store) issues immediately, while a single slot per domain
+    // preserves program order without any cross-domain compare.
+    logic     bse_slot_valid;
+    XIU_LSU_t bse_slot_data;
+    logic     bse_ready_to_mem;
+    logic     bse_accepted;
+    logic     bse_capture;
+    Rsrc_t    bse_rs2_byp;
 
-    // One-entry store buffer: a store whose write data (rs2) is not ready
-    // yet moves here instead of occupying the request slot, so the next
-    // load can issue to a different memory domain immediately.  The buffer
-    // absorbs the ALU/MUL/LSU writeback that produces rs2 and then presents
-    // the store to its controller.  A load in the slot still waits while an
-    // older buffered store targets the same domain.
-    logic      sb_valid;
-    XIU_LSU_t  sb_data;
-    addr_dom_t sb_dom;
-    logic      sb_is_base;
-    logic      sb_is_ext;
-    logic      sb_is_uart;
-    logic      sb_ready_to_mem;
-    logic      sb_accepted;
-    logic      sb_capture;
-    logic      sb_go;
-    Rsrc_t     sb_rs2_byp;
+    logic     ext_slot_valid;
+    XIU_LSU_t ext_slot_data;
+    logic     ext_ready_to_mem;
+    logic     ext_accepted;
+    logic     ext_capture;
+    Rsrc_t    ext_rs2_byp;
+
+    logic     urt_slot_valid;
+    XIU_LSU_t urt_slot_data;
+    logic     urt_ready_to_mem;
+    logic     urt_accepted;
+    logic     urt_capture;
+    Rsrc_t    urt_rs2_byp;
 
     // A store's rs2 may arrive after issue: absorb the writeback that
     // produces it (ALU/MUL/LSU) while the request waits in the LSU slot.
@@ -158,15 +156,6 @@ module LSU (
         xiu_is_ext  = xiu_dom == EXT_DOM;
         xiu_is_uart = xiu_dom == URT_DOM;
 
-        reg_xiu_dom     = reg_xiu_req_data.addr[ADDR_DOM_H:ADDR_DOM_L];
-        reg_xiu_is_base = reg_xiu_dom == BSE_DOM;
-        reg_xiu_is_ext  = reg_xiu_dom == EXT_DOM;
-        reg_xiu_is_uart = reg_xiu_dom == URT_DOM;
-
-        sb_dom     = sb_data.addr[ADDR_DOM_H:ADDR_DOM_L];
-        sb_is_base = sb_dom == BSE_DOM;
-        sb_is_ext  = sb_dom == EXT_DOM;
-        sb_is_uart = sb_dom == URT_DOM;
     end
 
     //=========================================================================
@@ -304,117 +293,102 @@ module LSU (
     // state machine and arbitrates its IFU/XIU inputs, so BaseRAM and
     // ExtRAM (and the UART) can be active simultaneously.
     always_comb begin
-        logic     xiu_store;
-        logic     xiu_rs2_ready;
-        logic     slot_to_base;
-        logic     slot_to_ext;
-        logic     slot_to_urt;
-        logic     sb_to_base;
-        logic     sb_to_ext;
-        logic     sb_to_urt;
-        logic     slot_accept;
-        logic     sb_accept;
-
         bse_ifu_req_valid = IFU_LSU_valid && ifu_is_base;
         bse_ifu_req_data  = IFU_LSU_data;
         ext_ifu_req_valid = IFU_LSU_valid && ifu_is_ext;
         ext_ifu_req_data  = IFU_LSU_data;
         LSU_IFU_ready     = (ifu_is_base && bse_ifu_req_ready) || (ifu_is_ext && ext_ifu_req_ready);
 
-        // Forwarding to the controllers uses only the registered Rs2; a
-        // store's pending write data is absorbed by a loopback update of the
-        // slot or the store buffer (see always_ff below), so a store reaches
-        // BSE/EXT only after its rs2 is valid.
-        reg_xiu_store = reg_xiu_req_data.op[2];
-        // A request in the slot is younger than any buffered store; it must
-        // wait while an older store targets the same domain.
-        reg_xiu_dom_blocked = sb_valid && sb_dom == reg_xiu_dom;
-        // The slot only ever holds a load or a store whose write data was
-        // already ready at capture (pending stores go to the buffer), so no
-        // operand check is needed here - only the ordering gate above.
-        reg_xiu_req_ready_to_mem = !reg_xiu_dom_blocked;
+        // A store reaches its controller only after its rs2 is valid; the
+        // pending write data is absorbed by a loopback update of the slot
+        // itself (see always_ff below).
+        bse_ready_to_mem = !bse_slot_valid || !bse_slot_data.op[2] ||
+            bse_slot_data.Rs2.byp == BypRdy;
+        ext_ready_to_mem = !ext_slot_valid || !ext_slot_data.op[2] ||
+            ext_slot_data.Rs2.byp == BypRdy;
+        urt_ready_to_mem = !urt_slot_valid || !urt_slot_data.op[2] ||
+            urt_slot_data.Rs2.byp == BypRdy;
 
-        sb_ready_to_mem = !sb_valid || sb_go;
+        bse_xiu_req_valid = bse_slot_valid && bse_ready_to_mem;
+        bse_xiu_req_data  = bse_slot_data;
+        ext_xiu_req_valid = ext_slot_valid && ext_ready_to_mem;
+        ext_xiu_req_data  = ext_slot_data;
+        urt_xiu_req_valid = urt_slot_valid && urt_ready_to_mem;
+        urt_xiu_req_data  = urt_slot_data;
 
-        slot_to_base = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_base;
-        slot_to_ext  = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_ext;
-        slot_to_urt  = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_uart;
-        sb_to_base   = sb_valid && sb_ready_to_mem && sb_is_base;
-        sb_to_ext    = sb_valid && sb_ready_to_mem && sb_is_ext;
-        sb_to_urt    = sb_valid && sb_ready_to_mem && sb_is_uart;
+        bse_accepted = bse_xiu_req_valid && bse_xiu_req_ready;
+        ext_accepted = ext_xiu_req_valid && ext_xiu_req_ready;
+        urt_accepted = urt_xiu_req_valid && urt_xiu_req_ready;
 
-        bse_xiu_req_valid = sb_to_base || slot_to_base;
-        bse_xiu_req_data  = sb_to_base ? sb_data : reg_xiu_req_data;
-        ext_xiu_req_valid = sb_to_ext || slot_to_ext;
-        ext_xiu_req_data  = sb_to_ext ? sb_data : reg_xiu_req_data;
-        urt_xiu_req_valid = sb_to_urt || slot_to_urt;
-        urt_xiu_req_data  = sb_to_urt ? sb_data : reg_xiu_req_data;
+        // Ready must not depend on the request being presented this cycle:
+        // report only whether the target slot can accept, then capture on
+        // the handshake.
+        LSU_XIU_ready = !rst && ((xiu_is_base && (!bse_slot_valid || bse_accepted)) ||
+                                 (xiu_is_ext && (!ext_slot_valid || ext_accepted)) ||
+                                 (xiu_is_uart && (!urt_slot_valid || urt_accepted)));
 
-        reg_xiu_req_accept = (slot_to_base && bse_xiu_req_ready) ||
-            (slot_to_ext && ext_xiu_req_ready) ||
-            (slot_to_urt && urt_xiu_req_ready);
-        sb_accepted = (sb_to_base && bse_xiu_req_ready) ||
-            (sb_to_ext && ext_xiu_req_ready) ||
-            (sb_to_urt && urt_xiu_req_ready);
-
-        // Split ready: loads use the request slot, stores whose write data
-        // is pending use the store buffer, ready stores use the slot.
-        xiu_store      = XIU_LSU_data.op[2];
-        xiu_rs2_ready  = XIU_LSU_data.Rs2.byp == BypRdy;
-        slot_accept    = !reg_xiu_req_valid || reg_xiu_req_accept;
-        sb_accept      = !sb_valid || sb_accepted;
-        LSU_XIU_ready  = !rst && (xiu_store ? (xiu_rs2_ready ? slot_accept : sb_accept) :
-                                  slot_accept);
-        sb_capture     = XIU_LSU_valid && LSU_XIU_ready && xiu_store && !xiu_rs2_ready;
+        bse_capture = XIU_LSU_valid && LSU_XIU_ready && xiu_is_base;
+        ext_capture = XIU_LSU_valid && LSU_XIU_ready && xiu_is_ext;
+        urt_capture = XIU_LSU_valid && LSU_XIU_ready && xiu_is_uart;
     end
 
     always_ff @(posedge clk) begin : req_ff
-        logic slot_in;
-
         if (rst) begin
-            reg_xiu_req_valid <= 1'b0;
-            reg_xiu_req_data  <= '0;
-            sb_valid          <= 1'b0;
-            sb_data           <= '0;
-            sb_go             <= 1'b0;
+            bse_slot_valid <= 1'b0;
+            ext_slot_valid <= 1'b0;
+            urt_slot_valid <= 1'b0;
         end
         else begin
-            // A store whose write data is still pending belongs to the
-            // buffer, never the request slot.
-            slot_in = XIU_LSU_valid &&
-                !(XIU_LSU_data.op[2] && XIU_LSU_data.Rs2.byp != BypRdy);
-            if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
-                reg_xiu_req_valid <= slot_in;
-                if (slot_in) begin
-                    reg_xiu_req_data <= XIU_LSU_data;
-                end
+            if (bse_capture) begin
+                bse_slot_valid <= 1'b1;
+                bse_slot_data  <= XIU_LSU_data;
+            end
+            else if (bse_accepted) begin
+                bse_slot_valid <= 1'b0;
+            end
+            else if (bse_slot_valid && bse_slot_data.op[2] &&
+                     bse_slot_data.Rs2.byp != BypRdy) begin
+                // Store data still pending: latch the matching writeback
+                // into the slot so a busy target cannot make us miss the
+                // bypass window.
+                bse_rs2_byp       = lsu_rs2_bypass(bse_slot_data.Rs2);
+                bse_slot_data.Rs2 <= bse_rs2_byp;
+                bse_slot_data.data <= bse_rs2_byp.rdata;
             end
 
-            if (sb_valid && sb_data.Rs2.byp != BypRdy) begin
-                // Absorb the writeback that produces the buffered store's
-                // data; the buffer then presents on the following cycle.
-                sb_rs2_byp       = lsu_rs2_bypass(sb_data.Rs2);
-                sb_data.Rs2      <= sb_rs2_byp;
-                sb_data.data     <= sb_rs2_byp.rdata;
-                sb_go            <= sb_rs2_byp.byp == BypRdy;
+            if (ext_capture) begin
+                ext_slot_valid <= 1'b1;
+                ext_slot_data  <= XIU_LSU_data;
             end
-            else begin
-                if (!sb_valid || sb_accepted) begin
-                    sb_valid <= sb_capture;
-                    if (sb_capture) begin
-                        sb_data <= XIU_LSU_data;
-                        sb_go   <= 1'b0;
-                    end
-                    else begin
-                        sb_go <= 1'b0;
-                    end
-                end
+            else if (ext_accepted) begin
+                ext_slot_valid <= 1'b0;
+            end
+            else if (ext_slot_valid && ext_slot_data.op[2] &&
+                     ext_slot_data.Rs2.byp != BypRdy) begin
+                ext_rs2_byp       = lsu_rs2_bypass(ext_slot_data.Rs2);
+                ext_slot_data.Rs2 <= ext_rs2_byp;
+                ext_slot_data.data <= ext_rs2_byp.rdata;
+            end
+
+            if (urt_capture) begin
+                urt_slot_valid <= 1'b1;
+                urt_slot_data  <= XIU_LSU_data;
+            end
+            else if (urt_accepted) begin
+                urt_slot_valid <= 1'b0;
+            end
+            else if (urt_slot_valid && urt_slot_data.op[2] &&
+                     urt_slot_data.Rs2.byp != BypRdy) begin
+                urt_rs2_byp       = lsu_rs2_bypass(urt_slot_data.Rs2);
+                urt_slot_data.Rs2 <= urt_rs2_byp;
+                urt_slot_data.data <= urt_rs2_byp.rdata;
             end
         end
     end
 
-    assign lsu_req_valid = reg_xiu_req_valid;
-    assign lsu_req_data  = reg_xiu_req_data;
+    assign lsu_req_valid = bse_slot_valid || ext_slot_valid || urt_slot_valid;
+    assign lsu_req_data  = bse_slot_valid ? bse_slot_data :
+                           ext_slot_valid ? ext_slot_data : urt_slot_data;
 
     // Response elastic buffers (reg + skd) on both output streams.  The
     // combinational controller responses are captured here so the BPU Fu
