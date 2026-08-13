@@ -75,22 +75,22 @@ module thinpad_top (
 `endif
 
     CPU u_CPU (
-        .clk,
-        .rst,
-        .base_ram_data,
-        .base_ram_addr,
-        .base_ram_be_n,
-        .base_ram_ce_n,
-        .base_ram_oe_n,
-        .base_ram_we_n,
-        .ext_ram_data,
-        .ext_ram_addr,
-        .ext_ram_be_n,
-        .ext_ram_ce_n,
-        .ext_ram_oe_n,
-        .ext_ram_we_n,
-        .txd,
-        .rxd
+        .clk         (clk),
+        .rst         (rst),
+        .base_ram_data(base_ram_data),
+        .base_ram_addr(base_ram_addr),
+        .base_ram_be_n(base_ram_be_n),
+        .base_ram_ce_n(base_ram_ce_n),
+        .base_ram_oe_n(base_ram_oe_n),
+        .base_ram_we_n(base_ram_we_n),
+        .ext_ram_data(ext_ram_data),
+        .ext_ram_addr(ext_ram_addr),
+        .ext_ram_be_n(ext_ram_be_n),
+        .ext_ram_ce_n(ext_ram_ce_n),
+        .ext_ram_oe_n(ext_ram_oe_n),
+        .ext_ram_we_n(ext_ram_we_n),
+        .txd         (txd),
+        .rxd         (rxd)
 `ifdef SIMU,
           .commit_valid_bse  (commit_valid_bse)
         , .commit_bse        (commit_bse)
