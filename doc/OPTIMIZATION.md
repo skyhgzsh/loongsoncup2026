@@ -418,3 +418,30 @@ recorded here for any future smaller-cache revisit.
 - Revisit a register-bounded store buffer for stream IPC 1.
 - Re-run the official frequency sweep for every candidate and only accept
    WNS >= 0.07 ns for hardware safety.
+
+## SRAM response FIFO + LSU store buffer
+
+Two committed changes after the cache reversion, both functionally clean
+and cycle-measured at 179.6 MHz:
+
+1. `RAM.sv`: the single rsp_state holding slot became a two-entry elastic
+   response buffer.  `req_end` is now unconditional at the last SRAM cycle
+   and reads are gated at issue only when both response slots are occupied
+   (the single outstanding read always fits), so the former worst path
+   `rsp_state -> req_end -> tmp_state -> req_be_n` is purely
+   register-driven.  Cycle-neutral on all workloads.
+2. `LSU.sv`: a one-entry store buffer.  A store whose write data is still
+   pending moves out of the XIU request slot and absorbs the ALU/MUL/LSU
+   writeback in the buffer, so the next load can issue to a different
+   domain immediately; a request in the slot still waits while an older
+   buffered store targets the same domain.  Stream reaches IPC 1.0:
+   3,932,288 cycles (-16.7%); matrix/mixed/crypto are unchanged.
+
+Four-workload total is now 44,601,328 (-1.73% vs the 45,392,629
+supervisor baseline).  The first combined build measured WNS -0.341 with
+the worst path `sb_data.Rs2.byp -> BSE req_wdata` (the buffered store's
+combinational rs2-ready compare feeding the controller select); a
+follow-up replaces that compare with a registered `sb_go` bit set by the
+absorbing writeback, and ties off the unused ExtRAM IFU port (the
+`IFU -> EXT req_wdata` path that surfaced after the response FIFO).
+Timing build in progress.
