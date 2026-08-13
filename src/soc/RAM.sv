@@ -127,12 +127,19 @@ module RAM (
     pgr_t            ing_RAM_prd;
     pgr_t            ing_RAM_old_wd;
 
-    // One-entry request buffer for XIU requests.  While the SRAM controller
-    // is busy, the next XIU request is captured here and acknowledged, so
-    // the LSU issue slot frees immediately instead of waiting for the
-    // controller to become idle.
+    // One- or two-entry request buffer for XIU requests.  While the SRAM
+    // controller is busy, incoming requests are captured here and
+    // acknowledged, so the LSU issue slot frees immediately instead of
+    // waiting for the controller to become idle.  Entries are written with
+    // explicit fixed indices to remain synthesis-safe in Vivado 2019.2.
     logic     hold_valid;
+    logic     hold1_valid;
     XIU_LSU_t hold_data;
+    XIU_LSU_t hold1_data;
+    logic     hold_full;
+    logic     hold_pop;
+    logic     hold_push;
+    logic     hold_direct;
     logic     ing_is_hold;
 
     logic RAM_ing_ready;
@@ -146,6 +153,12 @@ module RAM (
     data_t req_odata;
 
     always_comb begin
+        hold_full   = hold1_valid;
+        hold_pop    = !tmp_state && !IFU_RAM_valid && hold_valid;
+        hold_direct = !tmp_state && !IFU_RAM_valid && !hold_valid;
+        hold_push   = !rst && !IFU_RAM_valid && !hold_full &&
+            XIU_RAM_valid && !hold_direct;
+
         ing_is_hold = hold_valid && !IFU_RAM_valid;
 
         ing_RAM_valid = IFU_RAM_valid || ing_is_hold || (XIU_RAM_valid && !tmp_state);
@@ -172,7 +185,7 @@ module RAM (
         ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;
 
         RAM_IFU_ready = RAM_ing_ready;
-        RAM_XIU_ready = !rst && !IFU_RAM_valid && (!tmp_state || !hold_valid);
+        RAM_XIU_ready = !rst && !IFU_RAM_valid && !hold_full;
 
         req_tdata = ram_data >> {req_shift, 3'b0};
         unique0 case (req_oplsu[1:0])
@@ -249,25 +262,34 @@ module RAM (
     always_ff @(posedge clk) begin : hold_ff
         if (rst) begin
             hold_valid <= 1'b0;
+            hold1_valid <= 1'b0;
         end
         else begin
-            if (tmp_state) begin
-                // Controller busy: buffer one XIU request if the slot is free.
-                if (!hold_valid) begin
-                    hold_valid <= XIU_RAM_valid && !IFU_RAM_valid;
-                    if (XIU_RAM_valid && !IFU_RAM_valid) begin
-                        hold_data <= XIU_RAM_data;
+            if (hold_pop) begin
+                if (hold1_valid) begin
+                    hold_valid  <= 1'b1;
+                    hold_data   <= hold1_data;
+                    hold1_valid <= hold_push;
+                    if (hold_push) begin
+                        hold1_data <= XIU_RAM_data;
                     end
                 end
+                else begin
+                    hold_valid  <= hold_push;
+                    if (hold_push) begin
+                        hold_data <= XIU_RAM_data;
+                    end
+                    hold1_valid <= 1'b0;
+                end
             end
-            else if (IFU_RAM_valid) begin
-                // IFU takes priority; the buffered request stays.
-            end
-            else if (hold_valid) begin
-                // The buffered request is consumed; accept a new one directly.
-                hold_valid <= XIU_RAM_valid;
-                if (XIU_RAM_valid) begin
-                    hold_data <= XIU_RAM_data;
+            else if (hold_push) begin
+                if (hold_valid) begin
+                    hold1_valid <= 1'b1;
+                    hold1_data  <= XIU_RAM_data;
+                end
+                else begin
+                    hold_valid <= 1'b1;
+                    hold_data  <= XIU_RAM_data;
                 end
             end
         end
