@@ -464,3 +464,24 @@ IPC saves.  All SRAM/LSU experiments were reverted to the 6349a2a
 baseline; the response FIFO, store buffer, per-domain slots and reset
 gate remain recorded in git history.  The remaining levers with enough
 headroom are dual issue and a placement-closing cache, both large.
+
+## Restricted dual issue (BPU skid as a second ALU channel)
+
+Implemented objective 4.1 in its minimal form: the BPU's skid entry issues
+in the same cycle as the register entry when the register op is a MUL or
+memory access and the skid op is a ready, independent ALU op.  One ALU with
+an input mux serves both channels, and the WBU keeps a single write port
+because a MUL/LSU primary op produces no immediate result.  The frontend,
+rename and register file stay single-width, and the in-order issue order
+means an issued pair is always older than any flushing branch, so the flush
+rollback FSM needs no extra entries.
+
+Functionally correct (fib + all four workloads pass; commit order remains
+within the 32-entry difftest window).  Crypto fires 1,048,576 dual issues
+(2/iteration) and stream fires none (its loads never stall with an ALU op
+behind them).  Cycles are unchanged on every workload: the off-chain ALU
+ops were already hidden in the load/mul latency, so issue bandwidth is not
+the bottleneck - the RAW memory chain is.  A zero-benefit second channel
+is pure area on a placement-fragile part, so the change was reverted.
+This confirms the doc's earlier note that only a latency reduction (cache,
+shorter MUL) or full out-of-order issue moves crypto, not issue width.
