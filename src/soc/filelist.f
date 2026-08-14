@@ -1,6 +1,5 @@
 IFU.sv
 RRU.sv
-XIU.sv
 MUL.sv
 LSU.sv
 RAM.sv

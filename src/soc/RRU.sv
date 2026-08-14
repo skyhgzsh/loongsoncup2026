@@ -14,12 +14,8 @@ module RRU (
     input  IFU_RFU_t IFU_RRU_data,
     output logic     RRU_IFU_ready,
 
-    input logic     XIU_OUT_valid,
-    input XIU_OUT_t XIU_OUT_data,
-
-    input  logic ALU_WBU_valid,
-    input  WBU_t ALU_WBU_data,
-    output logic WBU_ALU_ready,
+    output logic     XIU_OUT_valid,
+    output XIU_OUT_t XIU_OUT_data,
 
     input  logic MUL_WBU_valid,
     input  WBU_t MUL_WBU_data,
@@ -29,9 +25,13 @@ module RRU (
     input  WBU_t LSU_WBU_data,
     output logic WBU_LSU_ready,
 
-    output logic     RRU_IXU_valid,
-    output RFU_XIU_t RRU_IXU_data,
-    input  logic     IXU_RRU_ready,
+    output logic     XIU_MUL_valid,
+    output XIU_MUL_t XIU_MUL_data,
+    input  logic     MUL_XIU_ready,
+
+    output logic     XIU_LSU_valid,
+    output XIU_LSU_t XIU_LSU_data,
+    input  logic     LSU_XIU_ready,
 
     // Store fast path: a store whose address is resolved at the RFU level
     // may be dispatched straight to the LSU while the BPU issue slot keeps
@@ -61,6 +61,17 @@ module RRU (
     output WBU_t wbu_reg_data,
     output logic wbu_skd_valid,
     output WBU_t wbu_skd_data,
+
+    output logic xiu_wbu_reg_valid,
+    output WBU_t xiu_wbu_reg_data,
+    output logic xiu_wbu_skd_valid,
+    output WBU_t xiu_wbu_skd_data,
+
+    output logic     ixu_valid,
+    output RFU_XIU_t ixu_data,
+
+    output logic ALU_WBU_valid,
+    output WBU_t ALU_WBU_data,
 
     output logic wbu_done_valid,
     output WBU_t wbu_done_data
@@ -94,7 +105,7 @@ module RRU (
             if (reg_state == INITING) init_ptr <= init_ptr + 1'b1;
             unique case (reg_state)
                 INITING: if (init_ptr + 1 == PHY_GPR_CNT[PHY_GPR_W-1:0]) reg_state <= WORKING;
-                WORKING: if (XIU_OUT_valid && XIU_OUT_data.flush_valid) reg_state <= RAU_SKD;
+                WORKING: if (flush_bcast) reg_state <= RAU_SKD;
                 RAU_SKD: reg_state <= RAU_REG;
                 RAU_REG: reg_state <= RFU_SKD;
                 RFU_SKD: reg_state <= RFU_REG;
@@ -172,11 +183,56 @@ module RRU (
     RFU_XIU_t skd_BPU_IXU;
     logic     skd_BPU_IXU_valid;
 
+    //=========================================================================
+    // Execute stage (merged from XIU): the BPU reg slot is the issue slot,
+    // so the ALU/link result, the WBU output buffer, the MUL/LSU request
+    // ports and the flush broadcast are all computed here.  Keeping the
+    // whole execute datapath in RRU makes the BPU Fu bypass a local
+    // register read instead of an RRU -> XIU -> RRU round trip.
+    //=========================================================================
+
+    RFU_XIU_t v;
+    data_t    imm_low;
+
+    logic rs1_ready;
+    logic rs2_ready;
+    logic operands_ready;
+    logic issue_operands_ready;
+    logic lsu_store;
+
+    logic is_alu;
+    logic is_mul;
+    logic is_lsu;
+    logic is_bju;
+    logic fu_ready;
+    logic issue;
+    logic wbu_new_valid;
+    WBU_t wbu_new_data;
+    logic xiu_wbu_out;
+    logic xiu_wbu_in;
+    WBU_t xiu_wbu_nxt;
+
+    logic     flush_q;
+    XIU_OUT_t flush_data;
+    XIU_OUT_t flush_data_q;
+    logic     flush_bcast;
+
+    data_t alu_result;
+
+    waddr_t lsu_addr;
+
+    logic bju_flush;
+    PC_t  bju_target;
+
+    logic reg_WBU_valid;
+    WBU_t reg_WBU_data;
+    logic skd_WBU_valid;
+    WBU_t skd_WBU_data;
+
     //==========================================================================
     // RAU comb
     //==========================================================================
 
-    logic flush;
 
     agr_t ars1;
     agr_t ars2;
@@ -207,9 +263,7 @@ module RRU (
     logic RRU_WBU_ready;
 
     always_comb begin : rau_comb
-        flush = XIU_OUT_valid && XIU_OUT_data.flush_valid;
-
-        res_RFU_RAU_ready = !rst && reg_state == WORKING && !flush && !skd_RAU_RFU_valid;
+        res_RFU_RAU_ready = !rst && reg_state == WORKING && !flush_bcast && !skd_RAU_RFU_valid;
 
         op   = inst_op_decode(IFU_RRU_data.inst, IFU_RRU_data.PC);
         ars1 = IFU_RRU_data.rs1;
@@ -224,10 +278,10 @@ module RRU (
         FLT_empty = (RAU_FLT_head == RAU_FLT_tail) && !RAU_FLT_may_full;
         FLT_full  = (RAU_FLT_head == RAU_FLT_tail) && RAU_FLT_may_full;
 
-        RRU_WBU_ready = !rst && reg_state == WORKING && !flush && !FLT_full;
+        RRU_WBU_ready = !rst && reg_state == WORKING && !flush_bcast && !FLT_full;
 
-        res_RAU_RFU_valid = !rst && reg_state == WORKING && !flush && IFU_RRU_valid && !FLT_empty;
-        RRU_IFU_ready     = !rst && reg_state == WORKING && !flush && !FLT_empty && res_RFU_RAU_ready;
+        res_RAU_RFU_valid = !rst && reg_state == WORKING && !flush_bcast && IFU_RRU_valid && !FLT_empty;
+        RRU_IFU_ready     = !rst && reg_state == WORKING && !flush_bcast && !FLT_empty && res_RFU_RAU_ready;
         res_RAU_RFU_shake = res_RAU_RFU_valid && res_RFU_RAU_ready;
 
         res_RAU_RFU.prs1      = prs1;
@@ -355,7 +409,7 @@ module RRU (
     //==========================================================================
 
     always_comb begin : rau_skd_comb
-        RAU_RFU_valid = !rst && reg_state == WORKING && !flush && reg_RAU_RFU_valid;
+        RAU_RFU_valid = !rst && reg_state == WORKING && !flush_bcast && reg_RAU_RFU_valid;
         RAU_RFU_data  = reg_RAU_RFU;
 
         RAU_RFU_out = !reg_RAU_RFU_valid || RFU_RAU_ready;
@@ -397,24 +451,26 @@ module RRU (
     always_comb begin : wbu_comb
         sel_lsu = LSU_WBU_valid;
         sel_mul = MUL_WBU_valid && !LSU_WBU_valid;
-        sel_alu = ALU_WBU_valid && !LSU_WBU_valid && !MUL_WBU_valid;
+        sel_alu = reg_WBU_valid && !LSU_WBU_valid && !MUL_WBU_valid;
 
         wbu_in_valid = sel_lsu || sel_mul || sel_alu;
         if (sel_lsu) wbu_in_data = LSU_WBU_data;
         else if (sel_mul) wbu_in_data = MUL_WBU_data;
-        else wbu_in_data = ALU_WBU_data;
+        else wbu_in_data = reg_WBU_data;
 
         // flush is now the registered XIU_OUT broadcast, so gating here no
         // longer forms a combinational loop.
-        wbu_in_ready = !rst && reg_state == WORKING && !flush && !skd_WBU_RRU_valid;
+        // No flush gate here: the merge presentation and the PRF write are
+        // already gated by !flush_bcast, and dropping the term breaks the
+        // combinational loop through the MUL/LSU ready chains.
+        wbu_in_ready = !rst && reg_state == WORKING && !skd_WBU_RRU_valid;
 
         // Arbitration-ready must not depend on the channel's own valid,
         // otherwise a combinational loop forms with the producer's issue.
-        WBU_ALU_ready = wbu_in_ready && !LSU_WBU_valid && !MUL_WBU_valid;
         WBU_MUL_ready = wbu_in_ready && !LSU_WBU_valid;
         WBU_LSU_ready = wbu_in_ready;
 
-        WBU_RRU_valid = !rst && reg_state == WORKING && !flush && reg_WBU_RRU_valid;
+        WBU_RRU_valid = !rst && reg_state == WORKING && !flush_bcast && reg_WBU_RRU_valid;
         WBU_RRU_data  = reg_WBU_RRU;
 
         wbu_out    = !reg_WBU_RRU_valid || RRU_WBU_ready;
@@ -427,7 +483,7 @@ module RRU (
             reg_WBU_RRU_valid <= 1'b0;
             skd_WBU_RRU_valid <= 1'b0;
         end
-        else if (reg_state == WORKING && !flush) begin
+        else if (reg_state == WORKING && !flush_bcast) begin
             if (wbu_out) begin
                 reg_WBU_RRU_valid <= wbu_in_buf;
                 reg_WBU_RRU       <= wbu_nxt;
@@ -447,7 +503,7 @@ module RRU (
     // RFU comb
     //==========================================================================
 
-    data_t imm_low;
+    data_t ex_imm_low;
     data_t imm_high;
 
     logic rs1_valid;
@@ -470,7 +526,7 @@ module RRU (
     logic  WBU_state_wdata;
 
     always_comb begin : rfu_comb
-        RFU_BPU_valid = !rst && reg_state == WORKING && !flush && reg_RFU_BPU_valid;
+        RFU_BPU_valid = !rst && reg_state == WORKING && !flush_bcast && reg_RFU_BPU_valid;
 
         imm_low  = {{11{RAU_RFU_data.imm[20]}}, RAU_RFU_data.imm};
         imm_high = {RAU_RFU_data.imm[19:0], 12'b0};
@@ -479,12 +535,12 @@ module RRU (
         rs2_valid = RAU_RFU_data.prs2 == 0 || RFU_state[RAU_RFU_data.prs2] == WBU_state[RAU_RFU_data.prs2];
         rd_ready  = RAU_RFU_data.prd == 0 || RFU_state[RAU_RFU_data.prd] == WBU_state[RAU_RFU_data.prd];
 
-        RFU_input_ready = !rst && reg_state == WORKING && !flush && !skd_RFU_BPU_valid;
+        RFU_input_ready = !rst && reg_state == WORKING && !flush_bcast && !skd_RFU_BPU_valid;
 
         rs1_bypass = WBU_RRU_data.prd != 0 && WBU_RRU_valid && WBU_RRU_data.prd == RAU_RFU_data.prs1;
         rs2_bypass = WBU_RRU_data.prd != 0 && WBU_RRU_valid && WBU_RRU_data.prd == RAU_RFU_data.prs2;
 
-        res_RFU_BPU_valid = !rst && reg_state == WORKING && !flush && RAU_RFU_valid && rd_ready;
+        res_RFU_BPU_valid = !rst && reg_state == WORKING && !flush_bcast && RAU_RFU_valid && rd_ready;
 
         // A store may take the fast path only when no older load (memory
         // order) or branch (a later flush would have to squash it) is queued
@@ -688,7 +744,7 @@ module RRU (
     endfunction
 
     always_comb begin : rfu_skd_comb
-        BPU_RFU_ready   = !rst && reg_state == WORKING && !flush && !skd_BPU_IXU_valid;
+        BPU_RFU_ready   = !rst && reg_state == WORKING && !flush_bcast && !skd_BPU_IXU_valid;
         RFU_RAU_ready   = RFU_LSU_valid ||
             (RFU_input_ready && (!RAU_RFU_valid || rd_ready));
         RFU_BPU_data    = reg_RFU_BPU;
@@ -739,8 +795,8 @@ module RRU (
         bpu_fu_bypass = v;
         unique case (v.Rs1.byp)
             BypAlu: begin
-                bpu_fu_bypass.Rs1.rdata = ALU_WBU_data.wdata;
-                bpu_fu_bypass.Rs1.byp   = ALU_WBU_valid && ALU_WBU_data.prd == v.Rs1.prs ? BypRdy : v.Rs1.byp;
+                bpu_fu_bypass.Rs1.rdata = reg_WBU_data.wdata;
+                bpu_fu_bypass.Rs1.byp   = reg_WBU_valid && reg_WBU_data.prd == v.Rs1.prs ? BypRdy : v.Rs1.byp;
             end
             BypRdy: begin
                 bpu_fu_bypass.Rs1.rdata = v.Rs1.rdata;
@@ -757,8 +813,8 @@ module RRU (
 
         unique case (v.Rs2.byp)
             BypAlu: begin
-                bpu_fu_bypass.Rs2.rdata = ALU_WBU_data.wdata;
-                bpu_fu_bypass.Rs2.byp   = ALU_WBU_valid && ALU_WBU_data.prd == v.Rs2.prs ? BypRdy : v.Rs2.byp;
+                bpu_fu_bypass.Rs2.rdata = reg_WBU_data.wdata;
+                bpu_fu_bypass.Rs2.byp   = reg_WBU_valid && reg_WBU_data.prd == v.Rs2.prs ? BypRdy : v.Rs2.byp;
             end
             BypRdy: begin
                 bpu_fu_bypass.Rs2.rdata = v.Rs2.rdata;
@@ -780,7 +836,6 @@ module RRU (
 
         // flush is the registered XIU_OUT broadcast, so gating here no longer
         // forms a combinational loop.
-        RRU_IXU_valid   = !rst && reg_state == WORKING && !flush && reg_BPU_IXU_valid;
         reg_BPU_IXU_cap = bpu_fu_bypass(reg_BPU_IXU);
         skd_BPU_IXU_cap = bpu_fu_bypass(skd_BPU_IXU);
 
@@ -790,11 +845,135 @@ module RRU (
         cap_rs1_rdata = reg_BPU_IXU_cap.Rs1.rdata;
         cap_rs2_rdata = reg_BPU_IXU_cap.Rs2.rdata;
 
-        RRU_IXU_data          = reg_BPU_IXU_cap;
-        RRU_IXU_data.Rs1.rdata = cap_rs1_rdata;
-        RRU_IXU_data.Rs2.rdata = cap_rs2_rdata;
+        v = reg_BPU_IXU_cap;
+        v.Rs1.rdata = cap_rs1_rdata;
+        v.Rs2.rdata = cap_rs2_rdata;
 
-        BPU_IXU_out = !reg_BPU_IXU_valid || IXU_RRU_ready;
+        // Execute stage (merged from XIU).
+        rs1_ready = v.Rs1.byp == BypRdy;
+        rs2_ready = v.Rs2.byp == BypRdy;
+
+        operands_ready = rs1_ready && rs2_ready;
+
+        is_alu = v.Fu == FuAlu;
+        is_mul = v.Fu == FuMul;
+        is_lsu = v.Fu == FuLsu;
+        is_bju = v.Fu == FuBju;
+
+        lsu_store            = is_lsu && v.OpSub[2];
+        issue_operands_ready = lsu_store ? rs1_ready : operands_ready;
+
+        ex_imm_low = {{11{v.imm[20]}}, v.imm};
+
+        unique case (OpAlu_t'(v.OpSub))
+            AluAdd: alu_result = v.Rs1.rdata + v.Rs2.rdata;
+            AluSub: alu_result = v.Rs1.rdata - v.Rs2.rdata;
+            AluSlt: alu_result = {31'b0, ($signed(v.Rs1.rdata) < $signed(v.Rs2.rdata))};
+            AluAnd: alu_result = v.Rs1.rdata & v.Rs2.rdata;
+            AluBor: alu_result = v.Rs1.rdata | v.Rs2.rdata;
+            AluXor: alu_result = v.Rs1.rdata ^ v.Rs2.rdata;
+            AluSll: alu_result = v.Rs1.rdata << v.Rs2.rdata[4:0];
+            AluSrl: alu_result = v.Rs1.rdata >> v.Rs2.rdata[4:0];
+        endcase
+
+        lsu_addr = v.Rs1.rdata[ADDR_H:0] + ex_imm_low[ADDR_H:0];
+
+        if (is_bju || is_alu) begin
+            fu_ready = !skd_WBU_valid;
+        end
+        else if (is_mul) begin
+            fu_ready = MUL_XIU_ready;
+        end
+        else if (is_lsu) begin
+            fu_ready = LSU_XIU_ready;
+        end
+        else begin
+            fu_ready = 1'b0;
+        end
+
+        unique0 case (OpBju_t'(v.OpSub))
+            BjuLnk: begin
+                bju_flush  = 1'b0;
+                bju_target = '0;
+            end
+            BjuJrl: begin
+                bju_flush  = 1'b1;
+                bju_target = PC_t'(v.Rs1.rdata[22:2]) + PC_t'(v.imm);
+            end
+            BjuBeq: begin
+                bju_flush  = ~|(v.Rs1.rdata ^ v.Rs2.rdata);
+                bju_target = PC_t'({v.PC[22:17], 15'b0}) + PC_t'(v.imm);
+            end
+            default: begin
+                bju_flush  = 1'b0;
+                bju_target = '0;
+            end
+        endcase
+
+        flush_data             = '0;
+        flush_data.flush_valid = bju_flush;
+        flush_data.flush_PC    = bju_target;
+`ifdef SIMU
+        flush_data.Commit      = '0;
+        flush_data.Commit.cntr = v.Commit.cntr + 1'b1;
+        flush_data.Commit.PC   = pc_ext(bju_target);
+`endif
+
+        flush_bcast = flush_q && flush_data_q.flush_valid;
+
+        issue = !rst && reg_state == WORKING && !flush_bcast &&
+            reg_BPU_IXU_valid && issue_operands_ready && fu_ready && !flush_bcast;
+
+        wbu_new_valid       = issue && (is_alu || is_bju);
+        wbu_new_data        = '0;
+        wbu_new_data.prd    = v.prd;
+        wbu_new_data.old_wd = v.old_wd;
+        wbu_new_data.wdata  = is_bju ? pc_ext(v.PC) + 32'd4 : alu_result;
+`ifdef SIMU
+        wbu_new_data.Commit      = v.Commit;
+        wbu_new_data.Commit.data = alu_result;
+        wbu_new_data.Commit.rd   = v.ard;
+`endif
+
+        XIU_MUL_valid       = issue && is_mul;
+        XIU_MUL_data        = '0;
+        XIU_MUL_data.src1   = v.Rs1.rdata;
+        XIU_MUL_data.src2   = v.Rs2.rdata;
+        XIU_MUL_data.prd    = v.prd;
+        XIU_MUL_data.old_wd = v.old_wd;
+`ifdef SIMU
+        XIU_MUL_data.Commit    = v.Commit;
+        XIU_MUL_data.Commit.rd = v.ard;
+`endif
+
+        XIU_LSU_valid       = issue && is_lsu;
+        XIU_LSU_data        = '0;
+        XIU_LSU_data.op     = OpLsu_t'(v.OpSub);
+        XIU_LSU_data.be_n   = v.OpSub[1] ? 4'b0000 : ~(4'b0001 << lsu_addr[1:0]);
+        XIU_LSU_data.addr   = lsu_addr;
+        XIU_LSU_data.data   = v.Rs2.rdata;
+        XIU_LSU_data.Rs2    = v.Rs2;
+        XIU_LSU_data.prd    = v.prd;
+        XIU_LSU_data.old_wd = v.old_wd;
+`ifdef SIMU
+        XIU_LSU_data.Commit      = v.Commit;
+        XIU_LSU_data.Commit.addr = v.Rs1.rdata + ex_imm_low;
+        XIU_LSU_data.Commit.len  = v.OpSub[1] ? 3'd4 : 3'd1;
+        XIU_LSU_data.Commit.wen  = v.OpSub[2];
+        XIU_LSU_data.Commit.sign = v.OpSub == LsuLdB;
+        XIU_LSU_data.Commit.data = v.Rs2.rdata;
+        XIU_LSU_data.Commit.rd   = v.ard;
+`endif
+
+        xiu_wbu_out = !reg_WBU_valid ||
+            (wbu_in_ready && !LSU_WBU_valid && !MUL_WBU_valid);
+        xiu_wbu_nxt = skd_WBU_valid ? skd_WBU_data : wbu_new_data;
+        xiu_wbu_in  = skd_WBU_valid || wbu_new_valid;
+
+        // Match the former IXU_RRU_ready semantics: the WORKING/flush
+        // gating lives in the BPU capture always_ff's state check.
+        BPU_IXU_out = !reg_BPU_IXU_valid ||
+            (!rst || !flush_bcast || !issue_operands_ready || !fu_ready);
         BPU_IXU_nxt = skd_BPU_IXU_valid ? skd_BPU_IXU_cap : res_BPU_IXU;
         BPU_IXU_in  = skd_BPU_IXU_valid || res_BPU_IXU_valid;
     end
@@ -818,6 +997,35 @@ module RRU (
         end
     end
 
+    always_ff @(posedge clk) begin : xiu_ff
+        if (rst) begin
+            reg_WBU_valid <= 1'b0;
+            skd_WBU_valid <= 1'b0;
+            flush_q       <= 1'b0;
+        end
+        else begin
+            // Two-entry elastic buffer for ALU/link results.  The head is
+            // consumed by the WBU merge below; the skid captures a fresh
+            // result CE-direct whenever the slot is free, so the late issue
+            // signal only gates the one-bit valid flag.
+            if (xiu_wbu_out) begin
+                reg_WBU_valid <= xiu_wbu_in;
+                reg_WBU_data  <= xiu_wbu_nxt;
+            end
+
+            skd_WBU_valid <= !xiu_wbu_out && xiu_wbu_in;
+            if (!xiu_wbu_out && !skd_WBU_valid) begin
+                skd_WBU_data <= wbu_new_data;
+            end
+
+            flush_q      <= issue && is_bju;
+            flush_data_q <= flush_data;
+        end
+    end
+
+    assign XIU_OUT_valid = flush_q;
+    assign XIU_OUT_data  = flush_data_q;
+
     // Konata observation ports: raw stage validity/data.
     assign rau_reg_valid = reg_RAU_RFU_valid;
     assign rau_reg_data  = reg_RAU_RFU;
@@ -838,6 +1046,18 @@ module RRU (
     assign wbu_reg_data  = reg_WBU_RRU;
     assign wbu_skd_valid = skd_WBU_RRU_valid;
     assign wbu_skd_data  = skd_WBU_RRU;
+
+    assign xiu_wbu_reg_valid = reg_WBU_valid;
+    assign xiu_wbu_reg_data  = reg_WBU_data;
+    assign xiu_wbu_skd_valid = skd_WBU_valid;
+    assign xiu_wbu_skd_data  = skd_WBU_data;
+
+    assign ixu_valid = !rst && reg_state == WORKING && !flush_bcast && reg_BPU_IXU_valid;
+    assign ixu_data  = v;
+
+    assign ALU_WBU_valid = reg_WBU_valid;
+    assign ALU_WBU_data  = reg_WBU_data;
+
 
     assign wbu_done_valid = WBU_RRU_shake;
     assign wbu_done_data  = WBU_RRU_data;

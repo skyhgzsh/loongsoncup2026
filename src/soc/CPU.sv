@@ -56,12 +56,12 @@ module CPU (
     logic     ifu_skd_valid;
     IFU_RFU_t ifu_skd_data;
 
-    logic     rru_ixu_valid;
-    RFU_XIU_t rru_ixu_data;
-    logic     ixu_rru_ready;
-
     logic     xiu_out_valid;
     XIU_OUT_t xiu_out_data;
+    logic     rru_ixu_valid;
+    RFU_XIU_t rru_ixu_data;
+    logic     alu_wbu_valid;
+    WBU_t     alu_wbu_data;
 
     logic     rau_reg_valid;
     RAU_RFU_t rau_reg_data;
@@ -90,10 +90,6 @@ module CPU (
     WBU_t wbu_reg_data;
     logic wbu_skd_valid;
     WBU_t wbu_skd_data;
-
-    logic     alu_wbu_valid;
-    WBU_t     alu_wbu_data;
-    logic     wbu_alu_ready;
 
     logic     mul_xiu_valid;
     XIU_MUL_t mul_xiu_data;
@@ -182,18 +178,18 @@ module CPU (
         .RRU_IFU_ready(rru_ifu_ready),
         .XIU_OUT_valid(xiu_out_valid),
         .XIU_OUT_data (xiu_out_data),
-        .ALU_WBU_valid(alu_wbu_valid),
-        .ALU_WBU_data (alu_wbu_data),
-        .WBU_ALU_ready(wbu_alu_ready),
         .MUL_WBU_valid(mul_wbu_valid),
         .MUL_WBU_data (mul_wbu_data),
         .WBU_MUL_ready(wbu_mul_ready),
         .LSU_WBU_valid(lsu_wbu_valid),
         .LSU_WBU_data (lsu_wbu_data),
         .WBU_LSU_ready(wbu_lsu_ready),
-        .RRU_IXU_valid(rru_ixu_valid),
-        .RRU_IXU_data (rru_ixu_data),
-        .IXU_RRU_ready(ixu_rru_ready),
+        .XIU_MUL_valid(mul_xiu_valid),
+        .XIU_MUL_data (mul_xiu_data),
+        .MUL_XIU_ready(xiu_mul_ready),
+        .XIU_LSU_valid(xiu_lsu_valid),
+        .XIU_LSU_data (xiu_lsu_data),
+        .LSU_XIU_ready(lsu_xiu_ready),
         .RFU_LSU_valid(rfu_lsu_valid),
         .RFU_LSU_data (rfu_lsu_data),
         .LSU_RFU_ready(lsu_rfu_ready),
@@ -213,31 +209,16 @@ module CPU (
         .wbu_reg_data (wbu_reg_data),
         .wbu_skd_valid(wbu_skd_valid),
         .wbu_skd_data (wbu_skd_data),
-        .wbu_done_valid(wbu_done_valid),
-        .wbu_done_data (wbu_done_data)
-    );
-
-    XIU u_XIU (
-        .clk,
-        .rst,
-        .RRU_IXU_valid(rru_ixu_valid),
-        .RRU_IXU_data (rru_ixu_data),
-        .IXU_RRU_ready(ixu_rru_ready),
-        .XIU_WBU_valid(alu_wbu_valid),
-        .XIU_WBU_data (alu_wbu_data),
-        .WBU_XIU_ready(wbu_alu_ready),
-        .XIU_MUL_valid(mul_xiu_valid),
-        .XIU_MUL_data (mul_xiu_data),
-        .MUL_XIU_ready(xiu_mul_ready),
-        .XIU_LSU_valid(xiu_lsu_valid),
-        .XIU_LSU_data (xiu_lsu_data),
-        .LSU_XIU_ready(lsu_xiu_ready),
-        .XIU_OUT_valid(xiu_out_valid),
-        .XIU_OUT_data (xiu_out_data),
         .xiu_wbu_reg_valid(xiu_wbu_reg_valid),
         .xiu_wbu_reg_data (xiu_wbu_reg_data),
         .xiu_wbu_skd_valid(xiu_wbu_skd_valid),
-        .xiu_wbu_skd_data (xiu_wbu_skd_data)
+        .xiu_wbu_skd_data (xiu_wbu_skd_data),
+        .ixu_valid(rru_ixu_valid),
+        .ixu_data (rru_ixu_data),
+        .ALU_WBU_valid(alu_wbu_valid),
+        .ALU_WBU_data (alu_wbu_data),
+        .wbu_done_valid(wbu_done_valid),
+        .wbu_done_data (wbu_done_data)
     );
 
     MUL u_MUL (
