@@ -574,3 +574,70 @@ paths:
 A consistent +0.03..+0.10 ns across the three points.  The worst path
 after the pblock is the WBU prd -> BPU bypass -> LSU request -> WBU skid
 forward chain, still route-dominated.  Kept.
+
+190.0-200.0 MHz sweep at 1.0 MHz steps (with the pblock): no positive WNS.
+190.0 is the closest at -0.027; the rest are -0.08..-0.39.  The pblocked
+design still does not reach 190 MHz.
+
+## 16-entry word cache (reverted: net loss)
+
+A sixteen-entry direct-mapped write-through cache with index word[3:0]
+and tag word[19:4] is functionally correct but loses cycles everywhere:
+stream 4,718,720 (+1), matrix 10,554,362 (+20.1%), mixed 451,185 (+5.8%),
+crypto 33,554,553 (+6.7%).  The consecutive words of matrix's B/C groups
+share the same index, so the hit rate is near zero while the 4-cycle miss
+(+1 response gate) taxes every load.  This confirms the fetch-4 sector
+structure is required: matrix's B/C accesses are 16-byte-aligned groups of
+four consecutive words, so fetching a whole sector on the first miss turns
+three of every four loads into hits (~1.3M hits).  The sector fetch must be
+gated by a sequential-address detector to avoid fetching three unused words
+per crypto load.  Reverted to the baseline EXT wrapper.
+
+## 16 KiB sector cache on EXT (demand fill, kept)
+
+The sixteen-entry cache failed because consecutive words thrashed one
+index.  The replacement is a direct-mapped sector cache: one 16-byte line
+per entry (four words), index = word[11:2] over 1024 sectors (16 KiB of
+BRAM data, one BRAM36 per word plane), tag = word[19:12], and a valid bit
+per word so a partially filled sector serves only the words that have
+arrived.  The lookup runs in the same cycle as the speculative SRAM read
+and the fill policy keeps the miss latency exactly at the baseline RAM
+latency:
+
+  - hit  -> answer at T+2 from the planes, the speculative SRAM read is
+            cancelled and the port frees one cycle early;
+  - miss -> the speculative read completes normally (3 cycles) and the
+            response is written into its sector word one cycle later;
+  - word stores write through to the SRAM and refresh their line only when
+            the sector is already resident (stores never allocate, so a
+            store stream cannot evict a hot row);
+  - byte accesses bypass the cache and invalidate their word when resident;
+  - the fill is dropped, never replayed, when a store or byte access is
+            active, so a delayed fill can never shadow a fresher store.
+
+The BRAM valid planes have no synchronous reset, so a reset walks every
+line once to clear them; requests flow at baseline speed during the walk
+with the cache disabled, so the ~1024-cycle walk adds no latency.
+
+Cycle results at 190 MHz (SIMU):
+
+| workload | baseline | sector cache | delta |
+|---|---|---|---|
+| stream   | 4,718,719 | 4,718,719 | 0 |
+| matrix   | 8,784,894 | 7,946,871 | -9.5% |
+| mixed    | 426,625   | 425,831    | -0.19% |
+| crypto   | 31,457,521| 31,453,334 | -0.01% |
+
+Matrix re-reads each 96-word B row once per t1 sweep (96 sweeps), so the
+16 KiB cache keeps the active B row resident and serves ~838k of the
+884,736 B loads from the cache (95% hit rate), exactly the ~838k cycle
+saving measured.  Stream's ExtRAM side is write-only, so it is untouched,
+and crypto's pseudo-random scratchpad neither regresses nor benefits.
+
+Two implementation bugs were caught by the supervisor tests before this
+settled: fills were not gated by the INITING state (a fill at the
+INITING->WORKING boundary wrote a stale, unregistered slot), and the cache
+index/tag slices on `ing_RAM_addr`/`req_addr` were taken at word-address
+bit positions even though `addr_sub_t` keeps byte-address indices [21:2]
+(index word[11:2] = byte[13:4], tag word[19:12] = byte[21:14]).  Both
+produced wrong answers before being fixed.
