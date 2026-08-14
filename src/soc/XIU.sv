@@ -101,15 +101,22 @@ module XIU (
 
         imm_low = {{11{v.imm[20]}}, v.imm};
 
-        unique case (OpAlu_t'(v.OpSub))
-            AluAdd: alu_result = v.Rs1.rdata + v.Rs2.rdata;
-            AluSub: alu_result = v.Rs1.rdata - v.Rs2.rdata;
-            AluSlt: alu_result = {31'b0, ($signed(v.Rs1.rdata) < $signed(v.Rs2.rdata))};
-            AluAnd: alu_result = v.Rs1.rdata & v.Rs2.rdata;
-            AluBor: alu_result = v.Rs1.rdata | v.Rs2.rdata;
-            AluXor: alu_result = v.Rs1.rdata ^ v.Rs2.rdata;
-            AluSll: alu_result = v.Rs1.rdata << v.Rs2.rdata[4:0];
-            AluSrl: alu_result = v.Rs1.rdata >> v.Rs2.rdata[4:0];
+        // The three adder-using ALU ops ignore the BJU domain bit (their
+        // OpSub codes are never carried by a BJU after the re-encoding), so
+        // they select on OpSub alone through an 8-way mux instead of a
+        // 16-way one.  The three BJU links are listed explicitly.
+        unique casez ({is_bju, OpAlu_t'(v.OpSub)})
+            4'b1011: alu_result = pc_ext(v.PC) + 32'd4;
+            4'b1101: alu_result = pc_ext(v.PC) + 32'd4;
+            4'b1111: alu_result = pc_ext(v.PC) + 32'd4;
+            4'b?000: alu_result = v.Rs1.rdata + v.Rs2.rdata;
+            4'b?001: alu_result = v.Rs1.rdata - v.Rs2.rdata;
+            4'b?010: alu_result = {31'b0, ($signed(v.Rs1.rdata) < $signed(v.Rs2.rdata))};
+            4'b0011: alu_result = v.Rs1.rdata & v.Rs2.rdata;
+            4'b0100: alu_result = v.Rs1.rdata | v.Rs2.rdata;
+            4'b0101: alu_result = v.Rs1.rdata ^ v.Rs2.rdata;
+            4'b0110: alu_result = v.Rs1.rdata << v.Rs2.rdata[4:0];
+            4'b0111: alu_result = v.Rs1.rdata >> v.Rs2.rdata[4:0];
         endcase
 
         // AGU: load/store address (domain routing is done inside LSU).
@@ -171,7 +178,7 @@ module XIU (
         wbu_new_data        = '0;
         wbu_new_data.prd    = v.prd;
         wbu_new_data.old_wd = v.old_wd;
-        wbu_new_data.wdata  = is_bju ? pc_ext(v.PC) + 32'd4 : alu_result;
+        wbu_new_data.wdata  = alu_result;
 `ifdef SIMU
         wbu_new_data.Commit      = v.Commit;
         wbu_new_data.Commit.data = alu_result;
