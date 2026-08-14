@@ -750,3 +750,21 @@ exactly one cycle per iteration:
 
 matrix/mixed/crypto are unchanged.  Total across the four workloads is now
 43,831,983 cycles (~236 ms at 189.5 MHz).
+
+## Raw load-response -> RRU consumer bypass (reverted)
+
+Exposing the same raw response bus to RRU and matching it ahead of the LSU
+head register in the BPU Fu bypass takes one cycle off crypto's serial
+chain (load -> mul -> add -> store): crypto 31,453,553 -> 30,404,978
+(-3.3%), mixed 426,188 -> 422,093, total 42,779,313 (~230.8 ms).  But the
+prd compare and mux land on the BPU operand bypass, the pre-existing
+critical chain: phys_opt WNS falls from -0.27 to -1.705.  The 1.05M-cycle
+gain cannot pay for ~1.4 ns, so it is reverted; the LSU-side store-rs2
+latch (stream) stays because it sits off that path.
+
+Removing `iob = "true"` from the RAM request registers was also tried to
+kill the recurring logic -> IOB long routes: the pre-route WNS becomes
++0.030, but routing still lands at -0.333, now on the RRU BPU -> ALU ->
+XIU WBU-skid chain (five mux LUTs scattered across the pblock, 4.6 ns of
+route).  No better than the -0.279 with the IOB registers, and it changes
+the board SRAM pin timing, so it is reverted as well.
