@@ -276,12 +276,16 @@ module EXT (
         hold_full   = hold1_valid;
         hold_pop    = !tmp_state && hold_valid;
         hold_direct = !tmp_state && !hold_valid;
-        hold_push   = !rst && working && XIU_RAM_valid && !hold_full &&
+        // No rst gate: the LSU request register is reset-safe, so no
+        // ingress valid can fire while reset is asserted.  Keeping the
+        // high-fanout reset out of these cones shortens the reset path to
+        // the SRAM pin registers.
+        hold_push   = working && XIU_RAM_valid && !hold_full &&
             !hold_direct;
 
         req_rsp_valid = req_state && req_cyc >= cyc_t'(RAM_CYC - 1) && !req_oplsu[2];
 
-        RAM_ing_ready = !rst && !tmp_state && working;
+        RAM_ing_ready = !tmp_state && working;
         // The response channel must drain before another load starts.  The
         // SRAM read itself is never extended: a miss captures its response
         // into the two-slot FIFO and the next request switches the pins on
@@ -311,7 +315,7 @@ module EXT (
         // while it is idle the request issues directly, so the ready must
         // mirror exactly the direct-issue gate (answer channel and response
         // slots) or the request would be dropped.
-        RAM_XIU_ready = !rst && working && !hold_full &&
+        RAM_XIU_ready = working && !hold_full &&
             (tmp_state ||
              (channel_ok && (XIU_RAM_data.op[2] || !rsp_full)));
 
@@ -585,7 +589,7 @@ module EXT (
 `endif
         end
 
-        RAM_out_valid = !rst && (rsp_valid || req_rsp_valid);
+        RAM_out_valid = rsp_valid || req_rsp_valid;
 
         ram_xiu_rsp_valid    = RAM_out_valid && out_src;
         ram_xiu_rsp_data.prd    = out_prd;

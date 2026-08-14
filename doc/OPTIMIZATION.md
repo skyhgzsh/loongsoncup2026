@@ -790,3 +790,46 @@ the second sweep).  The two-slot hit capture was rewritten, but the loss
 is downstream of the cache FIFO (LSU/RRU response chain under the higher
 answer rate), so the change is reverted until that backpressure is
 understood.
+
+## Issue-valid chain restructure (kept)
+
+The BPU operand-ready -> issue chain used to fan out into the per-bit
+capture muxes of the XIU WBU skid, the MUL s0 register and the LSU request
+register.  Those data registers now latch whenever their slot is open (an
+early, register-derived condition); the late issue signal only gates the
+one-bit valid flags.  The ALU result therefore no longer waits on the
+issue decision before reaching the WBU capture register.  All four
+workloads keep their exact cycle counts; 189.5 MHz post-route WNS moves
+from -0.279 to -0.246.  Redundant `!rst` terms were also dropped from the
+IFU request gates and the EXT SRAM ingress gates: every one is already
+reset-safe through its state machine or the reset LSU request register,
+so the high-fanout reset leaves those pin-register cones.
+
+## Combinational hit abort, revisited (closed)
+
+The earlier -573k matrix "win" was re-examined commit-by-commit against
+the clean design.  The corruption was tracked to the registered abort in
+the EXT SRAM work state: with a combinational hit in req_end, the port is
+freed one cycle earlier and the next request is already on the pins when
+abort_q fires, so the stale abort deasserts the next request's first SRAM
+cycle (its response reads back 0).  Fixing that (plus dropping held hits
+from the hold queue and a three-slot answer FIFO for hit+miss arrivals in
+the same cycle) makes matrix pass, but the cycle total returns to the
+8,019,954 baseline: the original 7,447,110 was an artifact of the broken
+reads, not of faster hits.  The answer channel, not the SRAM port, paces
+matrix's hits, so the combinational abort direction is closed.
+
+## MUL-only raw load-response bypass (pending timing)
+
+Exposing the raw (pre-head-register) LSU response to the XIU and matching
+it only for MUL consumers puts the load->mul edge of crypto's serial chain
+one cycle earlier without touching the ALU data path: the raw word lands
+directly in the MUL input register instead of crossing the adder into the
+WBU capture register.  crypto 31,453,553 -> 30,404,978 (-1.05M, -3.3%);
+stream/matrix/mixed unchanged.  Total 42,783,408 cycles, ~225.8 ms of
+compute at 189.5 MHz (~230.8 ms with the 5 ms board overhead).  The full
+RRU-side raw bypass measured WNS -2.3..-2.4 because ALU consumers pulled
+the late response through the adder; the XIU-side MUL-only version leaves
+the ALU path untouched (WNS -0.203 at 189.5 MHz, limited by the BSE
+req_state -> be_n pin path).  A 185.5-193 MHz sweep is in progress to find
+the highest closing point: 191 MHz is the 230 ms break-even.

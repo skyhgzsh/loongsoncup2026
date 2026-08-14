@@ -29,6 +29,9 @@ module XIU (
     output XIU_MUL_t XIU_MUL_data,
     input  logic     MUL_XIU_ready,
 
+    input  logic     LSU_RAW_valid,
+    input  WBU_t     LSU_RAW_data,
+
     output logic     XIU_LSU_valid,
     output XIU_LSU_t XIU_LSU_data,
     input  logic     LSU_XIU_ready,
@@ -83,8 +86,15 @@ module XIU (
 
         // Operands are consumed only when already ready; WBU/Fu bypass is
         // handled by the BPU capture stage upstream.
-        rs1_ready = v.Rs1.byp == BypRdy;
-        rs2_ready = v.Rs2.byp == BypRdy;
+        // A MUL consumer may also take its operand from the raw SRAM
+        // response, one cycle before the registered LSU writeback.  The
+        // data then lands directly in the MUL input register; ALU consumers
+        // keep the registered path so the late raw data never has to cross
+        // the adder into the WBU capture register.
+        rs1_ready = v.Rs1.byp == BypRdy ||
+            (is_mul && LSU_RAW_valid && LSU_RAW_data.prd == v.Rs1.prs);
+        rs2_ready = v.Rs2.byp == BypRdy ||
+            (is_mul && LSU_RAW_valid && LSU_RAW_data.prd == v.Rs2.prs);
 
         operands_ready = rs1_ready && rs2_ready;
 
@@ -181,8 +191,10 @@ module XIU (
         // MUL request to the external MUL module (accepted when issue=1).
         XIU_MUL_valid       = issue && is_mul;
         XIU_MUL_data        = '0;
-        XIU_MUL_data.src1   = v.Rs1.rdata;
-        XIU_MUL_data.src2   = v.Rs2.rdata;
+        XIU_MUL_data.src1   = (LSU_RAW_valid && LSU_RAW_data.prd == v.Rs1.prs) ?
+                              LSU_RAW_data.wdata : v.Rs1.rdata;
+        XIU_MUL_data.src2   = (LSU_RAW_valid && LSU_RAW_data.prd == v.Rs2.prs) ?
+                              LSU_RAW_data.wdata : v.Rs2.rdata;
         XIU_MUL_data.prd    = v.prd;
         XIU_MUL_data.old_wd = v.old_wd;
 `ifdef SIMU
