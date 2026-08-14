@@ -231,11 +231,8 @@ module EXT (
 
     // Registered miss-fill context, captured one cycle after issue when the
     // lookup decides this word load missed.
-    logic fill_take;
     logic fill_now;
     logic fill_q;
-    cache_idx_t fill_idx_i;
-    cache_tag_t fill_tag_i;
     cache_idx_t fill_idx_q;
     cache_tag_t fill_tag_q;
     data_t      fill_rdata_q;
@@ -455,13 +452,6 @@ module EXT (
             rd_valid &&
             rd_tag == load_word[19:IDX_W];
 
-        // A word-load miss captures its fill slot now, while the registered
-        // plane read still matches the issued request.
-        fill_take   = cache_en && load_valid && load_age == 1'b0 &&
-            load_ldw && !hit;
-        fill_idx_i  = load_word[IDX_W-1:0];
-        fill_tag_i  = load_word[19:IDX_W];
-
         // The registered abort reclaims the speculative read one cycle after
         // the decision, so the BRAM read only feeds the response FIFO and
         // the abort register.
@@ -526,13 +516,6 @@ module EXT (
             else if (load_valid) begin
                 load_age <= 1'b1;
             end
-        end
-    end
-
-    always_ff @(posedge clk) begin : fill_ctx_ff
-        if (fill_take) begin
-            fill_idx_q <= fill_idx_i;
-            fill_tag_q <= fill_tag_i;
         end
     end
 
@@ -730,12 +713,20 @@ module EXT (
             // the one-cycle-later write.  The fill is dropped (fill_q never
             // replayed) when a store or byte access is active, so a delayed
             // fill can never shadow a fresher SRAM store.
-            fill_q <= cache_en && (req_rsp_valid && load_valid && load_ldw) &&
+            // The fill is now driven entirely by the registered SRAM-side
+            // fields (address, op, response data) instead of the single-load
+            // pipe, so a load answer can never lose its fill when another
+            // answer drains in the same window.
+            fill_q <= cache_en && req_rsp_valid && req_oplsu[1] &&
                 !(store_active || store_write || ldb_inval || stb_inval);
             if (fill_now) fill_q <= 1'b0;
             if (store_active || store_write || ldb_inval || stb_inval)
                 fill_q <= 1'b0;
             if (req_rsp_valid) fill_rdata_q <= ext_ram_data;
+            if (req_rsp_valid && req_oplsu[1]) begin
+                fill_idx_q <= req_addr[IDX_W+1:2];
+                fill_tag_q <= req_addr[21:IDX_W+2];
+            end
         end
     end
 
