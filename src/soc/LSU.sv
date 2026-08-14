@@ -152,6 +152,7 @@ module LSU (
         // Assemble the RFU fast-path packet (plain field selection).
         fast_asm = '0;
         fast_asm.op     = OpLsu_t'(RFU_LSU_data.OpSub);
+        fast_asm.be_n   = RFU_LSU_data.OpSub[1] ? 4'b0000 : ~(4'b0001 << RFU_LSU_data.Rs1.rdata[1:0]);
         fast_asm.addr   = RFU_LSU_data.Rs1.rdata[ADDR_H:0];
         fast_asm.data   = RFU_LSU_data.Rs2.rdata;
         fast_asm.Rs2    = RFU_LSU_data.Rs2;
@@ -189,6 +190,7 @@ module LSU (
         xiu_is_ext  = xiu_dom == EXT_DOM;
         xiu_is_uart = xiu_dom == URT_DOM;
 
+        reg_xiu_dom     = reg_xiu_req_data.addr[ADDR_DOM_H:ADDR_DOM_L];
         reg_xiu_is_base = reg_xiu_dom == BSE_DOM;
         reg_xiu_is_ext  = reg_xiu_dom == EXT_DOM;
         reg_xiu_is_uart = reg_xiu_dom == URT_DOM;
@@ -381,13 +383,11 @@ module LSU (
         if (rst) begin
             reg_xiu_req_valid <= 1'b0;
             reg_xiu_req_data  <= '0;
-            reg_xiu_dom       <= '0;
         end
         else if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
             reg_xiu_req_valid <= lsu_eff_valid;
             if (lsu_eff_valid) begin
                 reg_xiu_req_data <= lsu_eff_data;
-                reg_xiu_dom      <= lsu_eff_data.addr[ADDR_DOM_H:ADDR_DOM_L];
                 // Apply the live writeback bypass at the capture edge, so a
                 // store whose data producer fires this same cycle does not
                 // miss the latch window on the following cycle.

@@ -196,6 +196,7 @@ module XIU (
         XIU_LSU_valid       = issue && is_lsu;
         XIU_LSU_data        = '0;
         XIU_LSU_data.op     = OpLsu_t'(v.OpSub);
+        XIU_LSU_data.be_n   = v.OpSub[1] ? 4'b0000 : ~(4'b0001 << lsu_addr[1:0]);
         XIU_LSU_data.addr   = lsu_addr;
         XIU_LSU_data.data   = v.Rs2.rdata;
         XIU_LSU_data.Rs2    = v.Rs2;

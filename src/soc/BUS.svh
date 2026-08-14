@@ -119,6 +119,7 @@ package BUS;
 
     typedef struct packed {
         logic [2:0] op;
+        strb_t      be_n;
         waddr_t     addr;
         data_t      data;
         Rsrc_t      Rs2;     // store data source; may arrive via LSU bypass

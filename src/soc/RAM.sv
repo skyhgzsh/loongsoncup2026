@@ -64,7 +64,7 @@ module RAM (
     (* iob = "true" *)
     logic      req_we_n;
     (* iob = "true" *)
-    (* dont_touch = "true" *) strb_t req_be_n;
+    strb_t     req_be_n;
 
     assign ram_addr = req_addr;
     assign ram_data = req_we_n ? 'z : req_wdata;
@@ -234,7 +234,8 @@ module RAM (
                         req_wdata  <= ing_RAM_data << {ing_RAM_wshift, 3'b0};
                         req_oe_n   <= ing_RAM_oplsu[2];
                         req_we_n   <= !ing_RAM_oplsu[2];
-                        req_be_n   <= ing_RAM_oplsu[1] ? 4'b0000 : ~(4'b0001 << ing_RAM_shift);
+                        req_be_n   <= reg_ifu_valid ? 4'b0000 :
+                                      (ing_is_hold ? hold_data.be_n : XIU_RAM_data.be_n);
                         req_src    <= ing_RAM_src;
                         req_oplsu  <= ing_RAM_oplsu;
                         req_shift  <= ing_RAM_shift;

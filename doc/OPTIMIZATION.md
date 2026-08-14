@@ -460,3 +460,19 @@ I-cache 为 2×32 字，循环体 20 字在一条 line 内，也没有中途 ref
 41,851,691 拍：188.0MHz = 222.6ms、190.0MHz = 220.3ms，均 ≤225ms 且
 WNS ≥ 0。提交配置 clk_boost 188.0MHz；四项 workload + fib 全过、周期
 42.64M → 41.85M。
+
+### matrix 流水线分析
+
+`UTEST_MATRIX` 的 loop3 每轮 8 次 load（B 行 4 + C 行 4）+ 4 mul + 4 add +
+4 store + 5 控制，且 A/B/C 全在 EXT（0x1c400000 起）→ 12 次访存全部打到
+同一块 SRAM。3 拍/次 ⇒ 理论 36 拍/轮，实测 ~37 拍/轮（matrix 8.14M 拍 ≈
+221K 轮 loop3），即 matrix 已贴在单 SRAM 通道的吞吐极限；乘法（2 拍链）和
+load 延迟都被这堵墙盖住，纯流水线/组合优化无收益。出路只有双 LSU
+（BSE/EXT 并行，需大改）或缓存（历史 net-negative），暂不动。
+
+### 190–200 扫描与 IOB 约束
+
+`req_be_n` 上的 `dont_touch` 会把该寄存器从 OLOGIC 挤到 fabric（Shape
+Builder 18-132 告警），属于非法收益，已移除。合法配置下 190MHz 前后最差
+路径回到 `op[2] -> we_n/be_n 门控 -> IOB`；下一步把 be_n 译码前移到请求槽
+（`XIU_LSU_t` 增加 4-bit `be_n` 字段），控制器只做 3 选 1。
