@@ -768,3 +768,12 @@ kill the recurring logic -> IOB long routes: the pre-route WNS becomes
 XIU WBU-skid chain (five mux LUTs scattered across the pblock, 4.6 ns of
 route).  No better than the -0.279 with the IOB registers, and it changes
 the board SRAM pin timing, so it is reverted as well.
+
+Tightening the core pblock to SLICE_X0Y55:SLICE_X35Y115 also fails
+(-0.560, congestion), so the SLICE_X0Y55:SLICE_X45Y150 pblock stays.  The
+remaining worst path is the issue-valid chain: the BPU slot's operand byp
+bit -> operand-ready -> issue -> ALU/link result buffer capture -> the
+skid data mux select (reg_BPU_IXU[Rs1][byp] -> skd_WBU_data[wdata][25],
+five logic levels, ~4.6 ns of scattered route).  All placement knobs
+(pblock sizes, IFU inclusion, IOB registers) have been swept; this chain
+is the structural timing limit at ~180 MHz static.
