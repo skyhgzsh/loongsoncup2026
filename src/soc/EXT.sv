@@ -6,30 +6,28 @@ import CFG::*;
 import ISA::*;
 import BUS::*;
 
-// ExtRAM controller with a direct-mapped, write-through sector cache.
+// ExtRAM controller with a direct-mapped, write-through word cache.
 //
-// Each line holds one 16-byte sector (four consecutive words); the line is
-// valid bit-by-bit per word, so a partial fill serves the words that have
-// actually arrived.  The lookup runs in the same cycle as the speculative
-// SRAM access:
+// Each line holds exactly one 32-bit word, so a fill is a whole line and a
+// store can simply write its own line: there is no partial fill, no
+// per-word valid and no write-allocate policy to manage.  The lookup runs
+// in the same cycle as the speculative SRAM access:
 //
 //   issue edge T    : both the cache planes and the SRAM are addressed
 //   T+1             : lookup result; a hit arms the registered abort and the
-//                     answer queue, a word-load miss captures its fill slot
+//                     answer queue, a load miss captures its fill slot
 //   hit  -> T+2 answer from cache, SRAM read cancelled, port free one cycle
 //           early;
 //   miss -> the speculative read completes with baseline latency and the
-//           response is written back into the sector one cycle later.
+//           response is written back as a whole line one cycle later.
 //
 // A miss therefore has exactly the baseline RAM latency and a store issues
 // directly like the RAM controller, so the cache can never make any access
 // slower than the cacheless controller.  Word stores write through to the
-// SRAM and refresh the line only when their sector is already resident
-// (stores never allocate, so a store stream cannot evict a hot row); byte
-// accesses bypass the cache and invalidate their word when resident.  The
-// fill is dropped rather than replayed whenever a store or byte access is
-// active, which keeps the written-back data from ever shadowing a fresher
-// SRAM store.
+// SRAM and overwrite their own line with the store data; byte accesses
+// bypass the cache and invalidate their line.  The fill is dropped rather
+// than replayed whenever a store or byte access is active, which keeps the
+// written-back data from ever shadowing a fresher SRAM store.
 //
 // A reset walks every line once to clear the valid planes (the BRAM planes
 // have no synchronous reset).  Requests keep flowing at baseline speed while
@@ -159,81 +157,67 @@ module EXT (
     logic load_consume;
 
     //=========================================================================
-    // Sector cache planes: one 16-byte sector per line, four valid bits.
-    // index = word[IDX_W+1:2], tag = word[19:IDX_W+2], word select word[1:0].
+    // Word cache planes: one 32-bit word per line.
+    // index = word[IDX_W-1:0], tag = word[19:IDX_W].
     //=========================================================================
 
-    localparam int WORDS_PER_SECTOR = 4;
-    localparam int WSEL_W = 2;
     localparam int IDX_W = 10;
-    localparam int TAG_W = 18 - IDX_W;
-    localparam int NSECT = 1 << IDX_W;
+    localparam int TAG_W = 20 - IDX_W;
+    localparam int NWORD = 1 << IDX_W;
     typedef logic [IDX_W-1:0] cache_idx_t;
     typedef logic [TAG_W-1:0] cache_tag_t;
 
-    logic                  rd_valid [WORDS_PER_SECTOR-1:0];
-    cache_tag_t            rd_tag;
-    logic [127:0]          rd_data;
-    cache_idx_t            rd_idx;
+    logic       rd_valid;
+    cache_tag_t rd_tag;
+    data_t      rd_data;
+    cache_idx_t rd_idx;
 
-    generate
-    genvar g;
-    for (g = 0; g < WORDS_PER_SECTOR; g = g + 1) begin : gen_plane
-        (* ram_style = "block" *) logic [31:0] mem [0:NSECT-1];
-        always_ff @(posedge clk) begin
-            rd_data[g*32 +: 32] <= mem[rd_idx];
-        end
-        always_ff @(posedge clk) begin
-            if (wr_en && wr_wsel == g[WSEL_W-1:0]) mem[wr_idx] <= wr_wdata;
-        end
+    (* ram_style = "block" *) data_t      c_data [0:NWORD-1];
+    (* ram_style = "block" *) cache_tag_t c_tag  [0:NWORD-1];
+    (* ram_style = "block" *) logic       c_valid [0:NWORD-1];
+
+    always_ff @(posedge clk) begin
+        rd_data <= c_data[rd_idx];
     end
-
-    // Single write port for the valid planes.  BRAM inference rejects two
-    // write clauses with different addresses (init_cnt versus wr_idx), so
-    // the address and per-plane write enables are muxed here first.
-    cache_idx_t            vw_addr;
-    logic [WORDS_PER_SECTOR-1:0] vw_en;
-    logic [WORDS_PER_SECTOR-1:0] vw_val;
-    for (g = 0; g < WORDS_PER_SECTOR; g = g + 1) begin : gen_valid
-        (* ram_style = "block" *) logic mem [0:NSECT-1];
-        always_ff @(posedge clk) begin
-            rd_valid[g] <= mem[rd_idx];
-        end
-        always_ff @(posedge clk) begin
-            if (vw_en[g]) mem[vw_addr] <= vw_val[g];
-        end
-    end
-    endgenerate
-
-    always_comb begin : valid_wport
-        integer p;
-        vw_en  = '0;
-        vw_val = '0;
-        if (ext_state == INITING) begin
-            // Walk clears one whole sector per cycle.
-            vw_addr = init_cnt;
-            vw_en   = '1;
-        end
-        else begin
-            vw_addr = wr_idx;
-            // The addressed word is written with its value; on an allocation
-            // the other three words of the sector are cleared.
-            vw_en[wr_wsel]  = wr_valid_en;
-            vw_val[wr_wsel] = wr_valid_val;
-            for (p = 0; p < WORDS_PER_SECTOR; p = p + 1) begin
-                if (wr_clear_en && p[WSEL_W-1:0] != wr_wsel) begin
-                    vw_en[p] = 1'b1;
-                end
-            end
-        end
-    end
-
-    (* ram_style = "block" *) cache_tag_t c_tag [0:NSECT-1];
     always_ff @(posedge clk) begin
         rd_tag <= c_tag[rd_idx];
     end
     always_ff @(posedge clk) begin
-        if (wr_tag_en) c_tag[wr_idx] <= wr_tag;
+        rd_valid <= c_valid[rd_idx];
+    end
+
+    // Single write port shared by the fill, the store refresh and the byte
+    // invalidation.  The INITING walk and the normal writes never coincide,
+    // so one muxed address and one muxed value suffice for BRAM inference.
+    cache_idx_t cw_addr;
+    logic       cw_en;
+    data_t      cw_data;
+    cache_tag_t cw_tag;
+    logic       cw_valid;
+
+    always_comb begin : cache_wport
+        if (ext_state == INITING) begin
+            cw_addr  = init_cnt;
+            cw_en    = 1'b1;
+            cw_data  = '0;
+            cw_tag   = '0;
+            cw_valid = 1'b0;
+        end
+        else begin
+            cw_addr = wr_idx;
+            cw_en   = wr_en;
+            cw_data = wr_wdata;
+            cw_tag  = wr_tag;
+            cw_valid = wr_valid_val;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (cw_en) begin
+            c_data[cw_addr]  <= cw_data;
+            c_tag[cw_addr]   <= cw_tag;
+            c_valid[cw_addr] <= cw_valid;
+        end
     end
 
     // Write port.  One write per cycle: a store or byte access wins and the
@@ -241,32 +225,22 @@ module EXT (
     // write stale data over a fresher store.
     logic       wr_en;
     cache_idx_t wr_idx;
-    logic [WSEL_W-1:0] wr_wsel;
     data_t      wr_wdata;
-    logic       wr_tag_en;
     cache_tag_t wr_tag;
-    logic       wr_valid_en;
     logic       wr_valid_val;
-    logic       wr_clear_en;
 
     // Registered miss-fill context, captured one cycle after issue when the
     // lookup decides this word load missed.
     logic fill_take;
     logic fill_now;
     logic fill_q;
-    cache_idx_t       fill_idx_i;
-    logic [WSEL_W-1:0] fill_wsel_i;
-    cache_tag_t       fill_tag_i;
-    logic             fill_match_i;
-    cache_idx_t       fill_idx_q;
-    logic [WSEL_W-1:0] fill_wsel_q;
-    cache_tag_t       fill_tag_q;
-    logic             fill_match_q;
-    data_t            fill_rdata_q;
+    cache_idx_t fill_idx_i;
+    cache_tag_t fill_tag_i;
+    cache_idx_t fill_idx_q;
+    cache_tag_t fill_tag_q;
+    data_t      fill_rdata_q;
 
     logic store_active;
-    logic store_match;
-    logic store_match_q;
     logic store_write;
     logic ldb_inval;
     logic stb_inval;
@@ -286,7 +260,7 @@ module EXT (
         end
         else if (ext_state == INITING) begin
             init_cnt  <= init_cnt + 1;
-            if (init_cnt == cache_idx_t'(NSECT - 1)) ext_state <= WORKING;
+            if (init_cnt == cache_idx_t'(NWORD - 1)) ext_state <= WORKING;
         end
     end
 
@@ -478,17 +452,15 @@ module EXT (
         // The comparison is valid only in that one window (load_age == 0):
         // later cycles read the next, still-stalled request's line.
         hit = cache_en && load_valid && load_age == 1'b0 && load_ldw &&
-            rd_valid[load_word[1:0]] &&
-            rd_tag == load_word[19:IDX_W+2];
+            rd_valid &&
+            rd_tag == load_word[19:IDX_W];
 
         // A word-load miss captures its fill slot now, while the registered
         // plane read still matches the issued request.
         fill_take   = cache_en && load_valid && load_age == 1'b0 &&
             load_ldw && !hit;
-        fill_idx_i  = load_word[IDX_W+1:2];
-        fill_wsel_i = load_word[1:0];
-        fill_tag_i  = load_word[19:IDX_W+2];
-        fill_match_i = rd_tag == load_word[19:IDX_W+2];
+        fill_idx_i  = load_word[IDX_W-1:0];
+        fill_tag_i  = load_word[19:IDX_W];
 
         // The registered abort reclaims the speculative read one cycle after
         // the decision, so the BRAM read only feeds the response FIFO and
@@ -505,24 +477,19 @@ module EXT (
         RAM_XIU_data  = ram_xiu_rsp_data;
 
         // Cache writes, all sourced from the registered SRAM-side fields.
-        // The word store refreshes its line only when the sector is already
-        // resident (stores never allocate); byte accesses invalidate their
-        // word when resident.  The match uses the plane read taken at the
-        // request's own issue edge.
-        // The store/byte cache update runs on the second SRAM cycle from the
-        // match captured on the first, so the tag compare -> write-enable
-        // path gets a whole cycle and stays off the SRAM-issue critical
-        // path.  req_addr/req_wdata are registered and stable for the whole
-        // three-cycle access.
-        store_match = rd_tag == req_addr[21:IDX_W+4];
+        // A word line is a whole line, so a word store simply overwrites its
+        // own line with the store data and byte accesses invalidate their
+        // line: no tag match and no write-allocate policy is involved.  The
+        // update runs on the second SRAM cycle, where req_addr/req_wdata
+        // are registered and stable, keeping it off the SRAM-issue path.
         store_active = req_state && req_src && req_oplsu[2] &&
             req_cyc == cyc_t'(0);
         store_write = cache_en && req_state && req_src && req_oplsu[2] &&
-            req_oplsu[1] && req_cyc == cyc_t'(1) && store_match_q;
+            req_oplsu[1] && req_cyc == cyc_t'(1);
         ldb_inval   = cache_en && req_state && req_src && !req_oplsu[2] &&
-            !req_oplsu[1] && req_cyc == cyc_t'(1) && store_match_q;
+            !req_oplsu[1] && req_cyc == cyc_t'(1);
         stb_inval   = cache_en && req_state && req_src && req_oplsu[2] &&
-            !req_oplsu[1] && req_cyc == cyc_t'(1) && store_match_q;
+            !req_oplsu[1] && req_cyc == cyc_t'(1);
 
         // The fill is dropped, never replayed, when a store or byte access
         // is active on the same cycle: dropping only loses a fill, while
@@ -531,20 +498,16 @@ module EXT (
             !(store_active || store_write || ldb_inval || stb_inval);
 
         wr_en        = fill_now || store_write || ldb_inval || stb_inval;
-        wr_idx       = fill_now ? fill_idx_q : req_addr[IDX_W+3:4];
-        wr_wsel      = fill_now ? fill_wsel_q : req_addr[3:2];
+        wr_idx       = fill_now ? fill_idx_q : req_addr[IDX_W+1:2];
         wr_wdata     = fill_now ? fill_rdata_q : req_wdata;
-        wr_tag_en    = fill_now && !fill_match_q;
-        wr_tag       = fill_tag_q;
-        wr_valid_en  = wr_en;
+        wr_tag       = fill_now ? fill_tag_q : req_addr[21:IDX_W+2];
         wr_valid_val = fill_now ? 1'b1 :
                        (store_write ? 1'b1 : 1'b0);
-        wr_clear_en  = fill_now && !fill_match_q;
 
         // Read the line of the request being issued now (a store row is
         // harmless); the row comes from the staged head register so the
         // read at the issue edge cannot race the FIFO pop.
-        rd_idx = ing_RAM_addr[IDX_W+3:4];
+        rd_idx = ing_RAM_addr[IDX_W+1:2];
     end
 
     always_ff @(posedge clk) begin : load_ff
@@ -568,22 +531,14 @@ module EXT (
 
     always_ff @(posedge clk) begin : fill_ctx_ff
         if (fill_take) begin
-            fill_idx_q   <= fill_idx_i;
-            fill_wsel_q  <= fill_wsel_i;
-            fill_tag_q   <= fill_tag_i;
-            fill_match_q <= fill_match_i;
+            fill_idx_q <= fill_idx_i;
+            fill_tag_q <= fill_tag_i;
         end
     end
 
     always_ff @(posedge clk) begin : abort_ff
         if (rst) abort_q <= 1'b0;
         else abort_q <= abort_i;
-    end
-
-    always_ff @(posedge clk) begin : store_match_ff
-        if (rst) store_match_q <= 1'b0;
-        else if (req_state && req_src && req_cyc == cyc_t'(0))
-            store_match_q <= store_match;
     end
 
     //=========================================================================
@@ -685,13 +640,13 @@ module EXT (
                 rsp_valid  <= 1'b1;
                 rsp_shift  <= '0;
                 rsp_oplsu  <= LsuLdW;
-                rsp_rdata  <= rd_data[{load_word[1:0], 5'b0} +: 32];
+                rsp_rdata  <= rd_data;
                 rsp_prd    <= load_data.prd;
                 rsp_old_wd <= load_data.old_wd;
                 rsp_src    <= 1'b1;
 `ifdef SIMU
                 rsp_Commit      <= load_data.Commit;
-                rsp_Commit.data <= rd_data[{load_word[1:0], 5'b0} +: 32];
+                rsp_Commit.data <= rd_data;
 `endif
             end
 

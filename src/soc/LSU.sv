@@ -123,8 +123,19 @@ module LSU (
                 lsu_rs2_bypass.byp   = MUL_WBU_valid && MUL_WBU_data.prd == rs2.prs ? BypRdy : rs2.byp;
             end
             BypLsu: begin
-                lsu_rs2_bypass.rdata = LSU_WBU_data.wdata;
-                lsu_rs2_bypass.byp   = LSU_WBU_valid && LSU_WBU_data.prd == rs2.prs ? BypRdy : rs2.byp;
+                // The raw SRAM responses carry the result one cycle before
+                // the head register, so a store whose rs2 is the completing
+                // load can latch it without the extra round trip.
+                lsu_rs2_bypass.rdata =
+                    (bse_xiu_rsp_valid && bse_xiu_rsp_data.prd == rs2.prs) ? bse_xiu_rsp_data.wdata :
+                    (ext_xiu_rsp_valid && ext_xiu_rsp_data.prd == rs2.prs) ? ext_xiu_rsp_data.wdata :
+                    (urt_xiu_rsp_valid && urt_xiu_rsp_data.prd == rs2.prs) ? urt_xiu_rsp_data.wdata :
+                    LSU_WBU_data.wdata;
+                lsu_rs2_bypass.byp =
+                    ((bse_xiu_rsp_valid && bse_xiu_rsp_data.prd == rs2.prs) ||
+                     (ext_xiu_rsp_valid && ext_xiu_rsp_data.prd == rs2.prs) ||
+                     (urt_xiu_rsp_valid && urt_xiu_rsp_data.prd == rs2.prs) ||
+                     (LSU_WBU_valid && LSU_WBU_data.prd == rs2.prs)) ? BypRdy : rs2.byp;
             end
         endcase
     endfunction

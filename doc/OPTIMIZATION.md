@@ -694,3 +694,59 @@ still costs more than the 838k-cycle matrix gain saves
 (44,554,629 cycles / 189.5 MHz = 240 ms; the timing-constrained ~179 MHz
 would be ~249 ms), so the next step is placement closure (LOC the cache
 BRAMs beside the EXT slice logic, or pin the WBU chain) before a board run.
+
+### A 1 MiB cache does not close timing
+
+xc7a200t has 365 RAMB36 blocks (13.1 Mbit), so a 1 MiB sector cache fits:
+~228 RAMB36 of data plus ~12 of tag/valid (66% of the device).  In
+simulation it is a real crypto win: the Sim model's 4 MiB RAM makes the
+crypto scratchpad 512 K words instead of the board's 256 K, so IDX_W=17
+(2 MiB, full coverage of the simulated working set) stands in for the
+board's IDX_W=16: crypto 31,457,521 -> 29,392,410 (-2.07M, -6.6%), which
+with matrix 8,133,192 / stream 4,718,719 / mixed 420,075 totals
+~42.66M cycles = ~230.2 ms at 189.5 MHz.  However the 64K-deep BRAM
+arrays (64 cascaded RAMB36 per word plane) explode the placement: the
+189.5 MHz phys_opt run reports WNS -1.877 / TNS -3589.  The 1 MiB cache is
+infeasible on this part; the 16 KiB sector cache remains the best
+configuration.
+
+The routed worst path of the 16 KiB build is not the cache itself but the
+pre-existing IFU fetch request -> BSE req_be_n IOB register chain
+(ICU_state_reg -> req_oplsu -> req_src -> be_n decode, 45 rows of route,
+3.6 ns), displaced by the cache's netlist change.  IFU was added to the
+core pblock and the region enlarged in an attempt to re-stabilize it.
+Adding IFU and enlarging the pblock made it worse (-0.387), so the compact
+RRU/XIU/LSU pblock is kept.
+
+## Word-granularity cache (kept)
+
+Replacing the four-word sector line with a single 32-bit word line removes
+the partial fill, the per-word valid planes and the write-allocate question
+entirely: a fill writes a whole line, a word store overwrites its own line
+and byte accesses invalidate their line, with no tag-match policy.  At 1024
+words (4 KiB, one RAMB36 data + one tag + one valid plane) the matrix B-row
+still stays resident (87.5% of B loads hit):
+
+| workload | baseline | word cache |
+|---|---|---|
+| stream   | 4,718,719 | 4,718,719 |
+| matrix   | 8,784,894 | 8,019,954 (-8.7%) |
+| mixed    | 426,625   | 426,188 |
+| crypto   | 31,457,521| 31,453,553 |
+
+The routed WNS at 189.5 MHz is -0.279 (slightly better than the sector
+cache's -0.302), with the worst path again a pre-existing reset -> BSE
+req_wdata chain, not the cache.
+
+## Raw load-response -> store rs2 bypass (kept)
+
+The LSU store-rs2 latch waited for the load result to reach the WBU head
+register, one cycle after the raw SRAM response.  Matching the raw
+BSE/EXT/URT responses directly (with fallback to the head register) lets a
+store latch its rs2 one cycle earlier.  Stream's ld -> st chain shrinks by
+exactly one cycle per iteration:
+
+  stream 4,718,719 -> 3,932,288 (-16.7%, -786k cycles).
+
+matrix/mixed/crypto are unchanged.  Total across the four workloads is now
+43,831,983 cycles (~236 ms at 189.5 MHz).
