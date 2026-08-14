@@ -134,6 +134,14 @@ prd 比较与 mux 加在 ALU 数据路径上）、evolve core pblock（200/-0.47
 210ms 目标（需 200.4MHz 闭合）结构性差 ~0.13-0.33ns；板上实测 200.0MHz
 的位流是当前最现实的验证路径。
 
+**src_byp 本地头选择（已回退）**：把"ALU 结果头数据"的选择从 RRU 的 cap
+mux 移到 XIU（RRU 只回传 1 位 src_byp 作为选择）。功能正确（四 workload +
+fib 全过、周期不变），但 200.0MHz WNS -0.841：选择信号本身要过
+XIU->RRU->XIU 的匹配往返，2 拍 LUT 后才到数据 mux，晚于原来的"数据直穿"
+路由。至此同拍旁路的三种结构（RRU 数据直穿 / XIU 本地比较 / RRU 回传
+src_byp）全部实测更差——选择与数据二者必有一个晚到，200MHz 下 ~0.13ns
+是这条链的结构性地板。
+
 ### 3.3 BJU OpSub 码重排（逻辑，零风险）—— 对应 evolve `7ab90e5`
 
 - **内容**：`BjuBeq/BjuLnk/BjuJrl = 3'b011/101/111`，避开 ALU 的
