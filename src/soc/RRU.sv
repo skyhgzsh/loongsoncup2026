@@ -970,10 +970,11 @@ module RRU (
         xiu_wbu_nxt = skd_WBU_valid ? skd_WBU_data : wbu_new_data;
         xiu_wbu_in  = skd_WBU_valid || wbu_new_valid;
 
-        // Match the former IXU_RRU_ready semantics: the WORKING/flush
-        // gating lives in the BPU capture always_ff's state check.
-        BPU_IXU_out = !reg_BPU_IXU_valid ||
-            (!rst || !flush_bcast || !issue_operands_ready || !fu_ready);
+        // Match the former IXU_RRU_ready semantics: the BPU issue slot only
+        // advances once the resident op has actually issued (or is empty).
+        // Holding the op here lets bpu_fu_bypass() re-resolve its operands
+        // every cycle instead of silently dropping an op that cannot issue.
+        BPU_IXU_out = !reg_BPU_IXU_valid || issue;
         BPU_IXU_nxt = skd_BPU_IXU_valid ? skd_BPU_IXU_cap : res_BPU_IXU;
         BPU_IXU_in  = skd_BPU_IXU_valid || res_BPU_IXU_valid;
     end

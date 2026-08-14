@@ -227,3 +227,73 @@ stream/mixed 基本不变
 
 即：即使 cache 迫使退回 185-188MHz，raw 旁路 + cache 的周期收益仍能把板级
 用时从当前 221ms 再压到 ~212-221ms。
+
+## 7. 纯 step-1 对照扫描与剩余修改的时序归因（08-15）
+
+### step-1 定义与 185-195 全扫描
+
+step-1 = `dbcfe87` + 仅四文件：`ISA.svh` BJU OpSub 重排、`MUL.sv` s0
+无条件锁存、`IFU.sv`/`RAM.sv` 摘 `!rst`。周期中性：41,851,691 拍。
+
+185.0-195.0 MHz、0.1 MHz 步长 101 个实例（`nice2`、12 路并行）结果：
+正 WNS 共 19/101 点，散布在 185.2-192.0 MHz，192.0 以上全负。最高闭合点
+192.0（+0.001），裕量最大 185.8（+0.156）、186.2（+0.110）。固定频点布局
+确定：193.0 复现 -0.163，与首轮 step-1 综合一致。折算（+5ms）：
+192.0≈223.0ms、191.2≈223.9ms、190.9≈224.2ms、185.8≈230.3ms。
+
+### 剩余修改的单变量探针（193.0/196.0 MHz）
+
+| 变体 | 193.0 | 196.0 | 193 最差路径族 |
+|---|---:|---:|---|
+| step-1 | -0.163 | - | BPU prs→byp 自环 |
+| +XIU skd 锁存 | -0.350 | -0.182 | SRAM 响应移位→LSU skd |
+| +LSU 域寄存 | -0.184 | -0.295 | LSU valid→BSE req_be_n |
+| +XDC 扇出复制 | -0.109 | -0.193 | LSU addr→BPU byp |
+| +EXT cache | -0.312 | -0.196 | LSU addr→BSE req_be_n |
+| 全部叠加（apply） | -0.204 | -0.243 | LSU valid/req_cyc→BSE req_be_n |
+
+单变量净效应被 ±0.15ns 级的布局重播种噪声覆盖，但与同 RTL、同频点对照
+一致：只有 XDC 复制单独优于 step-1；cache 单独明确更差。四项都没有在逻辑
+上缩短 step-1 的 RRU byp 自环（`RRU.sv` 在 dbcfe87 与 apply 之间未变），
+它们修的是 SRAM 控制器族与 ALU 链尾部，并靠重播种抬升整体包络。
+
+可信的量化项：
+
+- XDC MAX_FANOUT 复制：200.0MHz 同 RTL 从 -0.428 → -0.141（+0.287ns）；
+  193.0 对照 -0.366 → -0.204（+0.162ns）。
+- EXT `rsp_src/req_src` 冗余 mux 删除：193.0MHz 从 -0.425 → -0.259
+  （+0.166ns）。
+- LSU 域译码寄存 + XIU skd 锁存：190.0MHz 从 -0.363 → -0.087（合并
+  +0.276ns，含 rsp_src 修复，无法单列拆分）。
+- cache 本体：193.0 约 -0.1ns（mux 删除后），换 matrix -765K 拍；周期收益
+  与频率损失大致对冲，须靠上面三项修复兜住频率底。
+
+结论：XDC 复制、rsp_src 删除、LSU 域寄存、XIU skd 锁存都保留；step-1 的
+真正墙是 byp 自环，剩余修改不解决它，唯一在途的结构性尝试是
+`exe-in-rru` 合并执行级。
+
+## 8. exe-in-rru 合并执行级的修复与实测（08-15）
+
+### 卡死根因
+
+合并时 `BPU_IXU_out` 极性写反：`!rst` 项使 issue 槽恒为可推进，任何一拍
+发不出去的 LSU 指令（如 LSU 满时的 load）被静默丢弃，其 prd 的 scoreboard
+永远停在 in-flight，后续依赖该操作数的 ALU 永远等不到 rs1。修正为
+`BPU_IXU_out = !reg_BPU_IXU_valid || issue`，恢复"发出后才推进、发不出就
+停在槽里每拍重试"的 elastic 语义。
+
+验证：fib + stream/matrix/mixed/crypto 全过，周期与 apply 基线完全一致
+（41,077,440 拍：3,932,289 / 7,374,838 / 413,908 / 29,356,405）。
+
+### 时序实测（200.0 MHz，nice2）
+
+| 变体 | WNS | 最差路径 |
+|---|---:|---|
+| 合并基线 | -0.325 | RRU `reg_WBU_data[4] → reg_WBU_data[15]`（ALU 自环 7 LUT） |
+| 去掉 cap 数据网复制 | -0.443 | LSU `reg_wbu_data → RRU skd_WBU` |
+| RRU 单独 pblock | -0.485 | MUL `s1_prod → RRU reg_WBU` |
+
+结论：执行级合并没有兑现时序预期，ALU 结果自环仍被旁路 mux + 长走线
+支配；三种布局尝试均更差。方向保留为功能完整的 WIP 分支，不并入 apply。
+apply 继续以 200.0MHz WNS -0.141（已生成 bit）、201.1MHz WNS -0.282 为
+待上板候选：41,077,440 拍折算 200.0≈210.4ms、201.1≈209.2ms。
