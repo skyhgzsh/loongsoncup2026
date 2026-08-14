@@ -105,9 +105,9 @@ module LSU (
     logic      reg_xiu_req_valid;
     XIU_LSU_t  reg_xiu_req_data;
     addr_dom_t reg_xiu_dom;
-    logic      reg_xiu_is_base;
-    logic      reg_xiu_is_ext;
-    logic      reg_xiu_is_uart;
+    (* dont_touch = "true" *) logic reg_xiu_is_base;
+    (* dont_touch = "true" *) logic reg_xiu_is_ext;
+    (* dont_touch = "true" *) logic reg_xiu_is_uart;
     logic      reg_xiu_req_accept;
     logic      reg_xiu_store;
     logic      reg_xiu_req_ready_to_mem;
@@ -189,7 +189,6 @@ module LSU (
         xiu_is_ext  = xiu_dom == EXT_DOM;
         xiu_is_uart = xiu_dom == URT_DOM;
 
-        reg_xiu_dom     = reg_xiu_req_data.addr[ADDR_DOM_H:ADDR_DOM_L];
         reg_xiu_is_base = reg_xiu_dom == BSE_DOM;
         reg_xiu_is_ext  = reg_xiu_dom == EXT_DOM;
         reg_xiu_is_uart = reg_xiu_dom == URT_DOM;
@@ -382,11 +381,13 @@ module LSU (
         if (rst) begin
             reg_xiu_req_valid <= 1'b0;
             reg_xiu_req_data  <= '0;
+            reg_xiu_dom       <= '0;
         end
         else if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
             reg_xiu_req_valid <= lsu_eff_valid;
             if (lsu_eff_valid) begin
                 reg_xiu_req_data <= lsu_eff_data;
+                reg_xiu_dom      <= lsu_eff_data.addr[ADDR_DOM_H:ADDR_DOM_L];
                 // Apply the live writeback bypass at the capture edge, so a
                 // store whose data producer fires this same cycle does not
                 // miss the latch window on the following cycle.
@@ -396,12 +397,21 @@ module LSU (
             end
         end
         else if (reg_xiu_store && reg_xiu_req_data.Rs2.byp != BypRdy) begin
-            // Store data still pending: latch the matching ALU/MUL/LSU
-            // writeback into the request slot so a busy target cannot make
-            // us miss the bypass window.
-            rs2_byp              = lsu_rs2_bypass(reg_xiu_req_data.Rs2);
-            reg_xiu_req_data.Rs2 <= rs2_byp;
-            reg_xiu_req_data.data <= rs2_byp.rdata;
+            // Store data still pending.  The LSU slot is single and strictly
+            // in-order, so while the store parks here no other request can be
+            // in flight: the next combinational response is always this
+            // store's load producer, and catching it one cycle before the
+            // response buffer saves a cycle on the load->store chain.
+            if (reg_xiu_req_data.Rs2.byp == BypLsu && wbu_in_valid) begin
+                reg_xiu_req_data.Rs2.byp  <= BypRdy;
+                reg_xiu_req_data.Rs2.rdata <= wbu_in_data.wdata;
+                reg_xiu_req_data.data      <= wbu_in_data.wdata;
+            end
+            else begin
+                rs2_byp              = lsu_rs2_bypass(reg_xiu_req_data.Rs2);
+                reg_xiu_req_data.Rs2 <= rs2_byp;
+                reg_xiu_req_data.data <= rs2_byp.rdata;
+            end
         end
     end
 

@@ -64,7 +64,7 @@ module RAM (
     (* iob = "true" *)
     logic      req_we_n;
     (* iob = "true" *)
-    strb_t     req_be_n;
+    (* dont_touch = "true" *) strb_t req_be_n;
 
     assign ram_addr = req_addr;
     assign ram_data = req_we_n ? 'z : req_wdata;
@@ -92,16 +92,6 @@ module RAM (
         req_old_wd = '0;
 `ifdef SIMU
         req_Commit = '0;
-`endif
-        rsp_state  = 1'b0;
-        rsp_shift  = '0;
-        rsp_oplsu  = LsuLdW;
-        rsp_rdata  = '0;
-        rsp_prd    = '0;
-        rsp_old_wd = '0;
-        rsp_src    = 1'b0;
-`ifdef SIMU
-        rsp_Commit = '0;
 `endif
     end
 `endif
@@ -157,8 +147,6 @@ module RAM (
     logic     ifu_pop;
 
     logic req_rsp_valid;
-    logic req_rsp_store;
-    logic rsp_state;
 
     data_t req_tdata;
     data_t req_odata;
@@ -190,9 +178,7 @@ module RAM (
         ing_RAM_old_wd = ing_is_hold ? hold_data.old_wd : XIU_RAM_data.old_wd;
 
         req_rsp_valid = req_state && req_cyc >= cyc_t'(RAM_CYC - 1) && !req_oplsu[2];
-        req_rsp_store = req_rsp_valid && !rsp_state;
-        req_end       = req_state && req_cyc >= cyc_t'(RAM_CYC - 1) &&
-            (req_oplsu[2] || (req_rsp_valid && !rsp_state));
+        req_end       = req_state && req_cyc >= cyc_t'(RAM_CYC - 1);
 
         tmp_state = req_state && !req_end;
 
@@ -329,25 +315,33 @@ module RAM (
         end
     end
 
-    logic   [1:0] rsp_shift;
-    OpLsu_t       rsp_oplsu;
     data_t        rsp_tdata;
     data_t        rsp_odata;
-    pgr_t         rsp_prd;
-    pgr_t         rsp_old_wd;
-    logic         rsp_src;
-`ifdef SIMU
-    Commit_t rsp_Commit;
-`endif
 
     logic RAM_out_valid;
     logic out_RAM_ready;
     logic out_RAM_shake;
+    logic comb_consumed;
+    logic [1:0] push_idx;
 
-    // The read response is presented combinationally on the SRAM's last
-    // cycle so a ready downstream can consume it one cycle earlier than the
-    // previous rsp_state round trip.  rsp_state remains as a holding slot for
-    // the cycles in which the downstream is not ready.
+    // 4-entry shift-register response FIFO.  The SRAM cycle always completes
+    // after RAM_CYC clocks, so the response acceptance no longer sits on the
+    // req_end / req_be_n chain; each load response is pushed here and
+    // presented oldest-first.  The head is always entry 0, so the
+    // presentation path is a plain register read with no select mux.  At
+    // most four requests (LSU slot + 2-entry hold + one SRAM cycle) can be
+    // outstanding, so four entries never overflow.
+    logic [3:0] rsp_valid;
+    logic [1:0] f_shift [4];
+    OpLsu_t     f_oplsu [4];
+    data_t      f_rdata [4];
+    pgr_t       f_prd [4];
+    pgr_t       f_old_wd [4];
+    logic       f_src [4];
+`ifdef SIMU
+    Commit_t f_Commit [4];
+`endif
+
     always_comb begin
         logic         out_src;
         logic   [1:0] out_shift;
@@ -359,15 +353,15 @@ module RAM (
         Commit_t      out_Commit;
 `endif
 
-        if (rsp_state) begin
-            out_src    = rsp_src;
-            out_shift  = rsp_shift;
-            out_oplsu  = rsp_oplsu;
-            out_raw    = rsp_rdata;
-            out_prd    = rsp_prd;
-            out_old_wd = rsp_old_wd;
+        if (rsp_valid[0]) begin
+            out_src    = f_src[0];
+            out_shift  = f_shift[0];
+            out_oplsu  = f_oplsu[0];
+            out_raw    = f_rdata[0];
+            out_prd    = f_prd[0];
+            out_old_wd = f_old_wd[0];
 `ifdef SIMU
-            out_Commit = rsp_Commit;
+            out_Commit = f_Commit[0];
 `endif
         end
         else begin
@@ -383,7 +377,7 @@ module RAM (
 `endif
         end
 
-        RAM_out_valid     = rsp_state || req_rsp_valid;
+        RAM_out_valid     = rsp_valid[0] || req_rsp_valid;
         RAM_IFU_valid     = RAM_out_valid && !out_src;
         RAM_IFU_data.data = out_raw;
 `ifdef SIMU
@@ -409,42 +403,67 @@ module RAM (
 
         out_RAM_ready = out_src ? XIU_RAM_ready : IFU_RAM_ready;
         out_RAM_shake = RAM_out_valid && out_RAM_ready;
+        comb_consumed = req_rsp_valid && !rsp_valid[0] && out_RAM_ready;
+
+        // The push target: the first empty slot after the eventual pop shift.
+        push_idx = !rsp_valid[0] ? 2'd0 :
+                   !rsp_valid[1] ? (out_RAM_ready ? 2'd0 : 2'd1) :
+                   !rsp_valid[2] ? (out_RAM_ready ? 2'd1 : 2'd2) :
+                                   (out_RAM_ready ? 2'd2 : 2'd3);
     end
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            rsp_state  <= 0;
-            rsp_shift  <= '0;
-            rsp_oplsu  <= LsuLdW;
-            rsp_rdata  <= '0;
-            rsp_prd    <= '0;
-            rsp_old_wd <= '0;
-            rsp_src    <= 1'b0;
+            rsp_valid <= '0;
         end
-        else if (out_RAM_shake) begin
-            rsp_state <= 0;
-        end
-        else if (req_rsp_store) begin
-            rsp_state  <= 1;
-            rsp_shift  <= req_shift;
-            rsp_oplsu  <= req_oplsu;
-            rsp_rdata  <= ram_data;
-            rsp_prd    <= req_prd;
-            rsp_old_wd <= req_old_wd;
-            rsp_src    <= req_src;
-        end
-    end
-
+        else begin
+            // Pop the head (entry 0) when it was presented and accepted:
+            // the remaining entries shift down one slot.
+            if (rsp_valid[0] && out_RAM_ready) begin
+                rsp_valid[0] <= rsp_valid[1];
+                rsp_valid[1] <= rsp_valid[2];
+                rsp_valid[2] <= rsp_valid[3];
+                rsp_valid[3] <= 1'b0;
+                f_shift[0]  <= f_shift[1];
+                f_shift[1]  <= f_shift[2];
+                f_shift[2]  <= f_shift[3];
+                f_oplsu[0]  <= f_oplsu[1];
+                f_oplsu[1]  <= f_oplsu[2];
+                f_oplsu[2]  <= f_oplsu[3];
+                f_rdata[0]  <= f_rdata[1];
+                f_rdata[1]  <= f_rdata[2];
+                f_rdata[2]  <= f_rdata[3];
+                f_prd[0]    <= f_prd[1];
+                f_prd[1]    <= f_prd[2];
+                f_prd[2]    <= f_prd[3];
+                f_old_wd[0] <= f_old_wd[1];
+                f_old_wd[1] <= f_old_wd[2];
+                f_old_wd[2] <= f_old_wd[3];
+                f_src[0]    <= f_src[1];
+                f_src[1]    <= f_src[2];
+                f_src[2]    <= f_src[3];
 `ifdef SIMU
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            rsp_Commit <= '0;
-        end
-        else if (req_rsp_store) begin
-            rsp_Commit      <= req_Commit;
-            rsp_Commit.data <= req_odata;
+                f_Commit[0] <= f_Commit[1];
+                f_Commit[1] <= f_Commit[2];
+                f_Commit[2] <= f_Commit[3];
+`endif
+            end
+            // Push the combinational response when it was not consumed, into
+            // the first empty slot (the valid count).
+            if (req_rsp_valid && !comb_consumed) begin
+                rsp_valid[push_idx] <= 1'b1;
+                f_shift[push_idx]   <= req_shift;
+                f_oplsu[push_idx]   <= req_oplsu;
+                f_rdata[push_idx]   <= ram_data;
+                f_prd[push_idx]     <= req_prd;
+                f_old_wd[push_idx]  <= req_old_wd;
+                f_src[push_idx]     <= req_src;
+`ifdef SIMU
+                f_Commit[push_idx]      <= req_Commit;
+                f_Commit[push_idx].data <= req_odata;
+`endif
+            end
         end
     end
-`endif
 
 endmodule
