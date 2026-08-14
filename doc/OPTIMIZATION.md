@@ -777,3 +777,16 @@ skid data mux select (reg_BPU_IXU[Rs1][byp] -> skd_WBU_data[wdata][25],
 five logic levels, ~4.6 ns of scattered route).  All placement knobs
 (pblock sizes, IFU inclusion, IOB registers) have been swept; this chain
 is the structural timing limit at ~180 MHz static.
+
+## Combinational hit abort (reverted)
+
+Freeing the SRAM port one cycle earlier on a hit (req_end uses the
+combinational hit instead of the registered abort) lets back-to-back cache
+hits issue at a 1-cycle cadence and cuts matrix 8,019,954 -> 7,447,110.
+It also lets the hit answers arrive at 1/cycle, which loses one load
+writeback in the dense-hit response flow: the t8=1 multiply reads a stale
+B-row-0 value from the PRF (matrix C[128] diverges from the reference at
+the second sweep).  The two-slot hit capture was rewritten, but the loss
+is downstream of the cache FIFO (LSU/RRU response chain under the higher
+answer rate), so the change is reverted until that backpressure is
+understood.
