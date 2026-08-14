@@ -231,3 +231,19 @@ set_property MAX_FANOUT 64 [get_nets -of_objects [get_pins -quiet {rst_reg_reg/Q
 # on two different package banks, so one high-fanout tree pays long detours.
 # Replicate the strobe driver for short per-bank trees.
 set_property MAX_FANOUT 16 [get_nets -hier -filter {NAME =~ *ing_RAM_shake*}]
+
+# EXT controller high-fanout control nets (req_cyc -> hold_pop -> shake ->
+# req_* CE): replicate so the SRAM pin register cones route locally.
+set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {
+    u_CPU/u_LSU/u_EXT/req_cyc_reg[0]/Q
+    u_CPU/u_LSU/u_EXT/req_cyc_reg[1]/Q
+}]]
+set_property MAX_FANOUT 24 [get_nets -hier -filter {NAME =~ *hold_pop*}]
+set_property MAX_FANOUT 32 [get_nets -hier -filter {NAME =~ *req_old_wd*}]
+
+# LSU request/writeback valids fan out to the bypass compares and the
+# controller ready gates.
+set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {
+    u_CPU/u_LSU/reg_xiu_req_valid_reg/Q
+    u_CPU/u_LSU/reg_wbu_valid_reg/Q
+}]]
