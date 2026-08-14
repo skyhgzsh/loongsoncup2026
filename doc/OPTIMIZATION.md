@@ -880,3 +880,17 @@ never the binding constraint; removing it just reveals the next of the
 ~five equally-tight paths.  The wall is structural: every path family
 (SRAM pin handshake, issue chain, store-bypass-to-pin, ALU adder carry,
 raw match) needs ~0.15-0.3 ns, and no single edit moves all of them.
+
+## Remaining-lever audit (closed with evidence)
+
+- Two-cycle multiply: the s0 register is the timing structure that plays
+  the DSP AREG role.  Removing it (DSP AREG=0/MREG=1) requires the
+  combinational operands ~1.2 ns into the cycle, but the BPU bypass muxes
+  and the raw load data arrive ~2.5-4 ns; keeping AREG=1 makes the
+  multiply two registered stages plus the capture and the sum, i.e. the
+  current three stages.  The earlier board hang (b204b92) and wrong low-32
+  (c8b5e02) are both this same wall, not repairable logic.
+- Two-cycle SRAM (RAM_CYC=2): the IS61WV102416 tAA is 10 ns and the FPGA
+  address output delay ~2.5 ns, so the data cannot be sampled before ~12.5
+  ns; 2 cycles is 10.5 ns even at 190 MHz.  The 3-cycle access (15.8 ns)
+  is the floor, so the SRAM-side cycles are already minimal.
