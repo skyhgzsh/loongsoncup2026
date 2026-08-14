@@ -226,26 +226,27 @@ module XIU (
         end
         else begin
             // Two-entry elastic buffer for ALU/link results.  The head and
-            // the new result are captured on separate data paths: a new
-            // result can only arrive while the skid slot is empty (the ALU
-            // lane's fu_ready is !skd_WBU_valid), so the old
-            // skd-vs-new select mux is redundant and would otherwise sit on
-            // the BPU -> ALU -> WBU data path.
+            // the new result are captured on separate data paths: the data
+            // registers latch whenever their slot is open (an early,
+            // register-derived condition), while only the one-bit valid
+            // flags are gated by the late issue signal.  This keeps the
+            // BPU -> operand-ready -> issue chain off the 32-bit WBU data
+            // capture mux, which was the route-dominated worst path.
             if (xiu_wbu_out) begin
                 if (skd_WBU_valid) begin
                     reg_WBU_valid <= 1'b1;
                     reg_WBU_data  <= skd_WBU_data;
                     skd_WBU_valid <= wbu_new_valid;
-                    if (wbu_new_valid) skd_WBU_data <= wbu_new_data;
                 end
                 else begin
                     reg_WBU_valid <= wbu_new_valid;
-                    if (wbu_new_valid) reg_WBU_data <= wbu_new_data;
+                    reg_WBU_data  <= wbu_new_data;
                     skd_WBU_valid <= 1'b0;
                 end
+                skd_WBU_data <= wbu_new_data;
             end
-            else if (wbu_new_valid) begin
-                skd_WBU_valid <= 1'b1;
+            else if (!skd_WBU_valid) begin
+                skd_WBU_valid <= wbu_new_valid;
                 skd_WBU_data  <= wbu_new_data;
             end
 

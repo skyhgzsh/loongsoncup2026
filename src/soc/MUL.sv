@@ -105,9 +105,11 @@ module MUL (
 
             if (s0_ready) begin
                 reg_s0_valid <= MUL_XIU_valid;
-                if (MUL_XIU_valid) begin
-                    reg_s0 <= MUL_XIU_data;
-                end
+                // Data latches whenever the slot is open (an early,
+                // register-derived condition); the late issue signal only
+                // gates the one-bit valid flag, keeping it off the 32-bit
+                // request-data capture mux.
+                reg_s0 <= MUL_XIU_data;
             end
         end
     end

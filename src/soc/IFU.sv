@@ -107,7 +107,10 @@ module IFU (
     logic     IFU_RAM_shake;
 
     always_comb begin : ram_req_comb
-        IFU_RAM_valid     = !rst && ICU_state == FILLING && !req_end;
+        // No rst gate here: ICU_state resets to RUNNING, so the FILLING
+        // decode is already false during reset.  Keeping the high-fanout
+        // reset out of this cone shortens the reset -> SRAM request path.
+        IFU_RAM_valid     = ICU_state == FILLING && !req_end;
         IFU_RAM_data.addr = {ICU_top, ICU_tag, ICU_idx, req_off};
 
 `ifdef SIMU
@@ -152,7 +155,9 @@ module IFU (
     inst_cmp_t inst_cmp;
 
     always_comb begin : ram_rsp_comb
-        IFU_RAM_ready = !rst && ICU_state == FILLING && !rsp_end;
+        // ICU_state is RUNNING during reset, so the FILLING decode already
+        // gates this path; the rst term is redundant here.
+        IFU_RAM_ready = ICU_state == FILLING && !rsp_end;
 
         IFU_LSU_ready = IFU_RAM_ready;
 

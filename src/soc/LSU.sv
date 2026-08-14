@@ -324,9 +324,11 @@ module LSU (
         end
         else if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
             reg_xiu_req_valid <= XIU_LSU_valid;
-            if (XIU_LSU_valid) begin
-                reg_xiu_req_data <= XIU_LSU_data;
-            end
+            // Data latches whenever the slot is open (an early condition
+            // derived from the slot valid and the controller readies); the
+            // late issue signal only gates the one-bit valid flag, keeping
+            // it off the request-data capture mux.
+            reg_xiu_req_data <= XIU_LSU_data;
         end
         else if (reg_xiu_store && reg_xiu_req_data.Rs2.byp != BypRdy) begin
             // Store data still pending: latch the matching ALU/MUL/LSU
