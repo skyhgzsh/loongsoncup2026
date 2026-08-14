@@ -534,3 +534,28 @@ baseline cycles), and 181 MHz has a comfortable +0.212 (255.8 ms + 5 ms).
 185 MHz is the best measured operating point; 181 MHz is the conservative
 hardware-safe pick.  Both are improvements over the 179.6 MHz baseline
 (257.7 ms + 5 ms).
+
+## Two-stage fused multiply (REVERTED after on-board failure)
+
+The fused two-stage MUL passed every Verilator simulation and three
+189.0 MHz builds (WNS +0.057), and reduced crypto to 30,408,946 cycles.
+On the real board it hangs: supervisor MATRIX and CRYPTONIGHT both hit
+"timeout during WaitDone".  The 7478df9 design measures 248 ms on the
+board, so the multiply fusion was reverted to the three-stage MUL.  The
+fused partial-product + sum stage is presumably too marginal on silicon
+at these frequencies despite the positive static WNS; keep the multiplier
+three stages for hardware safety and sweep 186-196 MHz instead.
+
+186.0-196.0 MHz sweep at 0.1 MHz steps (three-stage MUL, 7478df9 design),
+official timing_summary.rpt WNS - every one of the 101 points is positive:
+
+| Range | WNS |
+|---|---|
+| 186.0-196.0 | +0.002 .. +0.132 |
+| thinnest | 186.4 (+0.002), 189.5 (+0.019), 190.2 (+0.045) |
+| best margin in 193-196 | 194.0 (+0.117), 194.5 (+0.112), 195.2 (+0.109) |
+
+Estimated time = 45,392,629 / freq + 5 ms, so 240 ms needs >= 193.15 MHz.
+194.0 MHz has the best margin of the sub-240 points (239.0 ms).  Board
+test measured 189.5 MHz at 244 ms, matching the formula, so 194.0/194.5/
+195.2 are the candidates to try next on hardware.
