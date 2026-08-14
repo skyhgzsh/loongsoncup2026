@@ -750,17 +750,3 @@ exactly one cycle per iteration:
 
 matrix/mixed/crypto are unchanged.  Total across the four workloads is now
 43,831,983 cycles (~236 ms at 189.5 MHz).
-
-## Raw load-response -> consumer bypass in RRU (kept)
-
-The same raw BSE/EXT/URT response bus is exposed to RRU and matched ahead
-of the LSU head register in the BPU Fu bypass, so any consumer of a
-completing load (not just a store) gets the data one cycle earlier.  This
-takes one cycle off crypto's serial chain (load -> mul -> add -> store):
-
-  crypto 31,453,553 -> 30,404,978 (-3.3%, -1.05M cycles),
-  mixed  426,188 -> 422,093.
-
-matrix and stream are unchanged (matrix's adds are paced by the C-load SRAM
-cadence, stream already latched its store data directly in the LSU).  The
-four-workload total is now 42,779,313 cycles (~230.8 ms at 189.5 MHz).
