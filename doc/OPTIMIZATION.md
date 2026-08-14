@@ -547,15 +547,14 @@ at these frequencies despite the positive static WNS; keep the multiplier
 three stages for hardware safety and sweep 186-196 MHz instead.
 
 186.0-196.0 MHz sweep at 0.1 MHz steps (three-stage MUL, 7478df9 design),
-official timing_summary.rpt WNS - every one of the 101 points is positive:
+WNS taken from the Design Timing Summary table:
 
-| Range | WNS |
-|---|---|
-| 186.0-196.0 | +0.002 .. +0.132 |
-| thinnest | 186.4 (+0.002), 189.5 (+0.019), 190.2 (+0.045) |
-| best margin in 193-196 | 194.0 (+0.117), 194.5 (+0.112), 195.2 (+0.109) |
+Only nine scattered points close, all at or below 189.5 MHz:
+186.0 +0.078, 186.1 +0.066, 186.4 +0.002, 186.8 +0.047, 186.9 +0.055,
+187.2 +0.074, 188.4 +0.035, 189.2 +0.069, 189.5 +0.019.
 
-Estimated time = 45,392,629 / freq + 5 ms, so 240 ms needs >= 193.15 MHz.
-194.0 MHz has the best margin of the sub-240 points (239.0 ms).  Board
-test measured 189.5 MHz at 244 ms, matching the formula, so 194.0/194.5/
-195.2 are the candidates to try next on hardware.
+Every 190.0-196.0 MHz point violates timing; the closest misses are
+192.7 (-0.005), 190.9 (-0.092), 194.5 (-0.094), 195.0 (-0.139),
+196.0 (-0.152).  The closing ceiling is therefore ~189.5 MHz
+(244 ms + 5 ms, board-confirmed).  240 ms needs >= 193.15 MHz, so it is
+not reached by this design; the gap is ~0.1-0.2 ns or ~1.1M cycles.
