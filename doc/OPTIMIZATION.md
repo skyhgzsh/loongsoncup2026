@@ -844,3 +844,16 @@ controller ready -> request accept -> LSU ready -> issue -> request valid,
 six levels of handshake logic.  No point >= 190.15 MHz (the 225 ms compute
 break-even for 42,783,408 cycles) closes, so the 230 ms goal is ~0.14 ns
 short at the best operating point.
+
+Two further structural variants were tried and reverted: an ExtRAM-only raw
+bus (skipping the LSU priority mux) and a per-FU issue split that keeps the
+raw compare entirely off the ALU/LSU issue chains.  Both change the
+placement so a different one of the ~five equally-tight paths (SRAM pin CE,
+ALU adder carry, issue handshake) becomes the worst; 192.0 MHz measured
+-0.378/-0.380 and 189.5 MHz -0.389 against -0.139/-0.203 for the merged
+bus.  A 193.5-200.5 MHz sweep is all-negative as well (-0.40..-0.75).
+Across ~30 builds the design sits ~0.14-0.4 ns over the wall with no
+closing point anywhere in 185.5-200.5 MHz.  The remaining levers are the
+two-stage multiply (crypto -1.05M, WNS +0.057 historically, but the earlier
+board build hung in MATRIX/CRYPTONIGHT) and heroic timing work on the
+answer-handshake chain; both need a decision before proceeding.
