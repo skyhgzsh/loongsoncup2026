@@ -104,7 +104,6 @@ module LSU (
 
     logic      reg_xiu_req_valid;
     XIU_LSU_t  reg_xiu_req_data;
-    addr_dom_t reg_xiu_dom;
     (* dont_touch = "true" *) logic reg_xiu_is_base;
     (* dont_touch = "true" *) logic reg_xiu_is_ext;
     (* dont_touch = "true" *) logic reg_xiu_is_uart;
@@ -191,10 +190,6 @@ module LSU (
         xiu_is_ext  = xiu_dom == EXT_DOM;
         xiu_is_uart = xiu_dom == URT_DOM;
 
-        reg_xiu_dom     = reg_xiu_req_data.addr[ADDR_DOM_H:ADDR_DOM_L];
-        reg_xiu_is_base = reg_xiu_dom == BSE_DOM;
-        reg_xiu_is_ext  = reg_xiu_dom == EXT_DOM;
-        reg_xiu_is_uart = reg_xiu_dom == URT_DOM;
     end
 
     //=========================================================================
@@ -342,7 +337,6 @@ module LSU (
         // no combinational bypass here.  The bypass is applied only as a
         // loopback update of the request slot itself (see always_ff below),
         // so a store reaches BSE/EXT only after its rs2 is already valid.
-        reg_xiu_store            = reg_xiu_req_data.op[2];
         reg_xiu_req_ready_to_mem = !reg_xiu_store || reg_store_ready;
 
         bse_xiu_req_valid = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_base;
@@ -385,11 +379,21 @@ module LSU (
             reg_xiu_req_valid <= 1'b0;
             reg_xiu_req_data  <= '0;
             reg_store_ready   <= 1'b0;
+            reg_xiu_is_base   <= 1'b0;
+            reg_xiu_is_ext    <= 1'b0;
+            reg_xiu_is_uart   <= 1'b0;
+            reg_xiu_store     <= 1'b0;
         end
         else if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
             reg_xiu_req_valid <= lsu_eff_valid;
             if (lsu_eff_valid) begin
                 reg_xiu_req_data <= lsu_eff_data;
+                // Register the domain/store decode with the request so the
+                // address compare leaves the LSU -> SRAM controller cone.
+                reg_xiu_is_base <= xiu_dom == BSE_DOM;
+                reg_xiu_is_ext  <= xiu_dom == EXT_DOM;
+                reg_xiu_is_uart <= xiu_dom == URT_DOM;
+                reg_xiu_store   <= lsu_eff_data.op[2];
                 // Apply the live writeback bypass at the capture edge, so a
                 // store whose data producer fires this same cycle does not
                 // miss the latch window on the following cycle.

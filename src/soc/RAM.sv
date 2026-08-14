@@ -153,12 +153,15 @@ module RAM (
 
     always_comb begin
         ifu_pop = reg_ifu_valid && RAM_ing_ready;
-        RAM_IFU_ready = !rst && (!reg_ifu_valid || ifu_pop);
+        // No rst gate: reg_ifu_valid, the hold queue and the LSU request
+        // register are all reset-safe, so no ingress valid can fire while
+        // reset is asserted.
+        RAM_IFU_ready = !reg_ifu_valid || ifu_pop;
 
         hold_full   = hold1_valid;
         hold_pop    = !tmp_state && !reg_ifu_valid && hold_valid;
         hold_direct = !tmp_state && !reg_ifu_valid && !hold_valid;
-        hold_push   = !rst && !reg_ifu_valid && !hold_full &&
+        hold_push   = !reg_ifu_valid && !hold_full &&
             XIU_RAM_valid && !hold_direct;
 
         ing_is_hold = hold_valid && !reg_ifu_valid;
@@ -182,10 +185,10 @@ module RAM (
 
         tmp_state = req_state && !req_end;
 
-        RAM_ing_ready = !rst && !tmp_state;
+        RAM_ing_ready = !tmp_state;
         ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;
 
-        RAM_XIU_ready = !rst && !reg_ifu_valid && !hold_full;
+        RAM_XIU_ready = !reg_ifu_valid && !hold_full;
 
         req_tdata = ram_data >> {req_shift, 3'b0};
         unique0 case (req_oplsu[1:0])

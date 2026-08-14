@@ -241,7 +241,10 @@ module XIU (
             // result path.  Removing the recirculation mux shortens the
             // BPU-reg -> ALU -> WBU-skid setup path by one LUT level.
             skd_WBU_valid <= !xiu_wbu_out && xiu_wbu_in;
-            if (!xiu_wbu_out && wbu_new_valid && !skd_WBU_valid) begin
+            // The skid data latches whenever the slot is free (an early
+            // register-derived condition); the late issue signal only gates
+            // the one-bit valid flag above.
+            if (!xiu_wbu_out && !skd_WBU_valid) begin
                 skd_WBU_data <= wbu_new_data;
             end
 

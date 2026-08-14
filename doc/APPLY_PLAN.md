@@ -68,6 +68,15 @@ crypto 29,361,701
   已证否）；只移植 XIU 侧 MUL-only 版。也不要用"仅 EXT"或"head/live 并行"
   变体（evolve 上均已实测更差）。
 
+**移植实测（已放弃）**：在 apply 上落地后，185.0-186.5MHz 扫描全为
+-0.61~-1.16ns（step-1 单独在 193MHz 仅 -0.163）。185.0 的最差路径为
+`BSE f_shift_reg[0][1] -> MUL pp0/A[12]`：raw 响应数据从 RAM 4 槽 FIFO 头、
+字节移位 mux、LSU 三选一优先 mux、XIU 数据 mux 一路组合串到 MUL 的 DSP
+输入寄存器，5-6 级加跨模块长走线。这与 apply 自身历史上"LSU 响应缓冲移除
+（组合响应直通 RRU）"被回退的记录一致（185+ 时序系统性恶化 ~0.3ns）。
+结论：apply 的 2 拍乘已经把 mul 链压缩，load->mul 边再省一拍的组合旁路
+在此 netlist 上得不偿失，step-3 回退；crypto 保持 29,360,373。
+
 ### 3.2 4KB 字粒度 ExtRAM cache（IPC，matrix）—— 对应 evolve `97cbc64` 系
 
 - **内容**：1024 行 × 35 位（32 data + 2 tag + 1 valid）直映写通 cache；
@@ -86,6 +95,25 @@ crypto 29,361,701
   若 193MHz 被顶破，可退 188MHz（+0.106 有余量）。
 - **备注**：不要移植 16KiB sector 版（更差）与 1MiB/256KiB 版（时序已证
   死）。comb-abort（1 拍命中）方向已证伪，不移植。
+
+**移植状态（已完成，待时序确认）**：EXT.sv 已整体替换为 evolve 的 746 行
+字粒度 cache，并把 `req_be_n` 的捕获改为消费请求槽里预计算的
+`XIU_LSU_t.be_n`（保留 apply 的 be_n 预计算时序优化，避免把 op/addr 译码
+带回 IOB 路径）。仿真：matrix 8,139,778→7,374,838（-765K），crypto
+29,360,373→29,356,405（-4K），stream 不变，mixed -437；fib + 四 workload
+全过，总 41,077,440 拍。
+
+**时序适配（与 cache 一并落地）**：cache 的 `rsp_src`/`req_src` 在 IFU
+tie-off 后恒为 1，整条 src mux 从响应展示与 channel_ok/CE 链上删除
+（`ram_xiu_rsp_valid = RAM_out_valid`）；同时把 XIU skd 的数据锁存改为
+"slot 空闲即锁存、issue 只门控 valid 位"（evolve `8f9490f` 的残余），
+并把 LSU 的域译码/存储标志随请求一起寄存（去掉 addr[24]/op[2] 到控制器
+引脚的门控比较）。
+
+复测（当前移植态）：190.0/-0.087、196.0/-0.108、193.0/-0.366、
+200.0/-0.428。最差路径为 EXT 控制器 req_cyc->hold_pop->ing_RAM_shake->
+req_wdata CE（190）与 LSU op[2]/valid -> BSE req_be_n（196/200）。
+周期 41,077,440 拍：190MHz≈221ms、196MHz≈214.6ms、200.4MHz≈210ms。
 
 ### 3.3 BJU OpSub 码重排（逻辑，零风险）—— 对应 evolve `7ab90e5`
 
