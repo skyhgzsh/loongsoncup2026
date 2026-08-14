@@ -98,6 +98,8 @@ module CPU (
     logic     mul_xiu_valid;
     XIU_MUL_t mul_xiu_data;
     logic     xiu_mul_ready;
+    logic     lsu_raw_valid;
+    WBU_t     lsu_raw_data;
     logic     mul_wbu_valid;
     WBU_t     mul_wbu_data;
     logic     wbu_mul_ready;
@@ -229,6 +231,8 @@ module CPU (
         .XIU_MUL_valid(mul_xiu_valid),
         .XIU_MUL_data (mul_xiu_data),
         .MUL_XIU_ready(xiu_mul_ready),
+        .LSU_RAW_valid(lsu_raw_valid),
+        .LSU_RAW_data (lsu_raw_data),
         .XIU_LSU_valid(xiu_lsu_valid),
         .XIU_LSU_data (xiu_lsu_data),
         .LSU_XIU_ready(lsu_xiu_ready),
@@ -276,6 +280,8 @@ module CPU (
         .LSU_RFU_ready(lsu_rfu_ready),
         .LSU_WBU_valid(lsu_wbu_valid),
         .LSU_WBU_data (lsu_wbu_data),
+        .LSU_RAW_valid(lsu_raw_valid),
+        .LSU_RAW_data (lsu_raw_data),
         .WBU_LSU_ready(wbu_lsu_ready),
         .ALU_WBU_valid(alu_wbu_valid),
         .ALU_WBU_data (alu_wbu_data),

@@ -37,6 +37,11 @@ module LSU (
 
     output logic LSU_WBU_valid,
     output WBU_t LSU_WBU_data,
+    // Raw (pre-head-register) response: a completing load's result is
+    // exposed one cycle before the registered writeback so MUL consumers
+    // can start one cycle earlier.
+    output logic LSU_RAW_valid,
+    output WBU_t LSU_RAW_data,
     input  logic WBU_LSU_ready,
 
     input  logic ALU_WBU_valid,
@@ -496,6 +501,8 @@ module LSU (
     always_comb begin
         wbu_in_valid = bse_xiu_rsp_valid || ext_xiu_rsp_valid || urt_xiu_rsp_valid;
         wbu_in_data = bse_xiu_rsp_valid ? bse_xiu_rsp_data : ext_xiu_rsp_valid ? ext_xiu_rsp_data : urt_xiu_rsp_data;
+        LSU_RAW_valid = wbu_in_valid;
+        LSU_RAW_data  = wbu_in_data;
         wbu_in_ready = !skd_wbu_valid;
         bse_xiu_rsp_ready = wbu_in_ready;
         ext_xiu_rsp_ready = wbu_in_ready && !bse_xiu_rsp_valid;
