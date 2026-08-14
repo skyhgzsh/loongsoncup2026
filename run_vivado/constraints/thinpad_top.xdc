@@ -226,3 +226,8 @@ set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/r
 # The synchronous reset fans out to the CE/reset logic of most registers;
 # replicate its driver so each copy feeds a short local tree.
 set_property MAX_FANOUT 64 [get_nets -of_objects [get_pins -quiet {rst_reg_reg/Q}]]
+
+# The SRAM request-accept strobe gates every req_* IOB register; those live
+# on two different package banks, so one high-fanout tree pays long detours.
+# Replicate the strobe driver for short per-bank trees.
+set_property MAX_FANOUT 16 [get_nets -hier -filter {NAME =~ *ing_RAM_shake*}]

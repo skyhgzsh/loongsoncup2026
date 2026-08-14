@@ -389,3 +389,48 @@ stream 的 monitor 现已越过引导/BSS/串口初始化，进入 TESTR 的 UAR
 
 提交配置：clk_boost 182.4MHz，42.64M 拍 → 233.7ms（含真实 UART 修正
 约 +5ms 仍 <240ms）。
+
+## 2026-08-14 第三轮：MUL 硬件修复与 230ms 冲刺
+
+### 硬件乘法器修复（9b70334）
+
+手写 DSP48E1（b204b92）在仿真里正确、在 FPGA 上算错：实测 matrix 第一个
+结果字 `0x42 vs 0xa7`、crypto `0x9d vs 0x51`，而 stream/mixed（`perf_mul=0`）
+全过。根因是仿真走 `SIMU` 行为级回退、硬件走手写 OPMODE/PREG，两者不等价。
+改为行为级「低 18 × 高 14」分解：
+
+```systemverilog
+pp0 = src1[17:0] * src2[17:0];        // 18x18, B 口用满
+pp1 = src1[13:0] * src2[31:18];       // 14x14
+pp2 = src1[31:18] * src2[13:0];       // 14x14
+prod = { pp0[31:18] + pp1[13:0] + pp2[13:0], pp0[17:0] };  // 低32位
+```
+
+仿真与硬件同源，Vivado 推断 3 个并行 DSP48E1（无 PCOUT/PCIN 级联）。
+注意：最后的 14 位加法要加 `(* use_dsp = "no" *)`，否则工具会把一个 DSP 的
+P 输出接到另一个的 C 输入，P->C->P 链变成最差路径（-0.103 -> 修复后 MUL
+退出前十）。四个 supervisor + mulselftest 全过、周期不变；180.5MHz 实测
+**240ms** 且 matrix/crypto 结果正确；再加 `ing_RAM_shake` 的 MAX_FANOUT
+复制后，184.7MHz 时序为正（WNS +0.007）且实测 **235ms**，作为当前上板
+配置。
+
+### crypto 主循环 IPC 分析
+
+`UTEST_CRYPTONIGHT` 的 `crn_hext` 循环体 20 条指令/迭代 × 1M 迭代：
+`and/slli/add -> ld -> (srli/slli/xor/and/xor) -> slli/st -> add/ld -> mul ->
+addi/add/st/xor -> bne`。循环携带链是 `a1 -> addr1 -> ld1 -> t3 -> addr2 ->
+ld2 -> mul -> a1`，其中两次 load 串行（第二次地址依赖第一次数据），mul 2 拍，
+理论链长约 18 拍，实测 29.4 拍/迭代；多余 ~9 拍来自单发射顺序执行的
+load 延迟等待。BNE 在 IFU 里已预测 taken（`NPC=BPC`），不产生冲刷；
+I-cache 为 2×32 字，循环体 20 字在一条 line 内，也没有中途 refill。
+结论：crypto 的 IPC 瓶颈是 load 延迟链 + 单发射，纯 IPC 手段（双发射/OoO）
+历史上净收益为负；230ms 主要走频率路线。
+
+### 尝试后回退：LSU 响应缓冲移除
+
+曾实验去掉 LSU 的 WBU 响应缓冲（响应组合直通 RRU、`BypLsu` 读 RRU 本地
+影子）：stream -16.7%、总量 -1.82%（42.64M → 41.86M 拍），但响应组合
+跨 IOB→RRU 及控制器 ready 链让 185+ 时序系统性恶化 ~0.3ns，控制类信号
+又不能移出 IOB（外部 SRAM 时序），净收益未闭环，已全部回退，保留 184.7
+配置为当前基线。后续 230ms 冲刺可在此基础上重新评估该 IPC 收益与时序
+代价。

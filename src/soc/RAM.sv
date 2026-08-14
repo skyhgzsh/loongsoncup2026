@@ -52,7 +52,6 @@ module RAM (
     cyc_t req_cyc;
 
     (* iob = "true" *)
-    (* iob = "true" *)
     addr_sub_t req_addr;
     (* iob = "true" *)
     data_t     req_wdata;
