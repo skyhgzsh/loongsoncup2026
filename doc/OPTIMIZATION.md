@@ -857,3 +857,26 @@ closing point anywhere in 185.5-200.5 MHz.  The remaining levers are the
 two-stage multiply (crypto -1.05M, WNS +0.057 historically, but the earlier
 board build hung in MATRIX/CRYPTONIGHT) and heroic timing work on the
 answer-handshake chain; both need a decision before proceeding.
+
+## Multiplier s2 elimination (rejected)
+
+Presenting the 14-bit partial-product sum combinationally (removing the
+local s2 register so the RRU WBU capture register is the last stage) cuts
+crypto another -1.05M (29,356,403, total 41,734,833, 230.0 ms at 185.5
+MHz).  But the sum then sits on the MUL operand bypass path: 185.7-189.2
+MHz sweep measured WNS -1.43..-1.92 with the worst path
+MUL_WBU_data -> 2 CARRY4 -> RRU bypass mux -> ALU -> skd_WBU_data.  The
+~1.3 ns loss costs more frequency than the cycles earn, so the s2 register
+stays.  Same lesson as the raw response: combinational arithmetic must
+never land on the operand-bypass data path.
+
+## Parallel head/live raw match (rejected)
+
+Exposing the ExtRAM answer FIFO head and the live SRAM response separately
+(registered prds and pre-shifted data) and matching both in parallel in
+the XIU removes the prd-select mux chain, but 192.0/189.5 MHz re-measured
+-0.331/-0.377 against -0.139/-0.203 for the merged bus.  The prd mux was
+never the binding constraint; removing it just reveals the next of the
+~five equally-tight paths.  The wall is structural: every path family
+(SRAM pin handshake, issue chain, store-bypass-to-pin, ALU adder carry,
+raw match) needs ~0.15-0.3 ns, and no single edit moves all of them.
