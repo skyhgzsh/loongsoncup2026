@@ -127,10 +127,13 @@ package ISA;
         LsuStW = 3'b110
     } OpLsu_t;
 
+    // BJU op codes deliberately avoid 000/001/010 (the ALU add/sub/slt
+    // codes), so a BJU's OpSub never selects an adder-using ALU result and
+    // the adder ops keep a plain 8-way select on OpSub alone.
     typedef enum logic [2:0] {
-        BjuBeq = 3'b000,
-        BjuLnk = 3'b010,
-        BjuJrl = 3'b100
+        BjuBeq = 3'b011,
+        BjuLnk = 3'b101,
+        BjuJrl = 3'b111
     } OpBju_t;
 
     typedef enum logic [1:0] {
