@@ -214,3 +214,10 @@ set pure_input_ports [get_ports -quiet {
 
 # set_max_delay $io_input_budget -datapath_only -from $io_ports -to $soc_clk
 # set_max_delay $pure_input_budget -datapath_only -from $pure_input_ports -to $soc_clk
+
+# Keep the rename/issue/execute cluster in one compact region: the worst
+# paths (LSU load response -> BPU bypass -> ALU -> WBU and the LSU request
+# -> SRAM controller issue) are route-dominated across these modules.
+create_pblock p_core
+add_cells_to_pblock p_core [get_cells {u_CPU/u_RRU u_CPU/u_XIU u_CPU/u_LSU}]
+resize_pblock p_core -add {SLICE_X0Y55:SLICE_X45Y150}

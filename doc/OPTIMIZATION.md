@@ -558,3 +558,19 @@ Every 190.0-196.0 MHz point violates timing; the closest misses are
 196.0 (-0.152).  The closing ceiling is therefore ~189.5 MHz
 (244 ms + 5 ms, board-confirmed).  240 ms needs >= 193.15 MHz, so it is
 not reached by this design; the gap is ~0.1-0.2 ns or ~1.1M cycles.
+
+## Core pblock (RRU + XIU + LSU)
+
+Pinning the rename/issue/execute cluster to SLICE_X0Y55:SLICE_X45Y150
+shortens the route-dominated LSU->BPU->ALU->WBU and LSU->SRAM-issue
+paths:
+
+| Freq | before | with pblock |
+|---|---|---|
+| 189.5 | -0.141 | -0.045 |
+| 192.7 | -0.225 | -0.197 |
+| 194.5 | -0.400 | -0.323 |
+
+A consistent +0.03..+0.10 ns across the three points.  The worst path
+after the pblock is the WBU prd -> BPU bypass -> LSU request -> WBU skid
+forward chain, still route-dominated.  Kept.
