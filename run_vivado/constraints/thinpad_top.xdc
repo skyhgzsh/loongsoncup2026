@@ -240,6 +240,13 @@ set_property MAX_FANOUT 12 [get_nets -of_objects [get_pins -quiet {
 }]]
 set_property MAX_FANOUT 24 [get_nets -hier -filter {NAME =~ *hold_pop*}]
 set_property MAX_FANOUT 32 [get_nets -hier -filter {NAME =~ *req_old_wd*}]
+# The EXT pin-register capture enables fan out to the whole IOB request
+# group; replicate the enable tree for short per-register routes.
+set_property MAX_FANOUT 20 [get_nets -hier -filter {
+    NAME =~ u_CPU/u_LSU/u_EXT/req_addr*_i_1* ||
+    NAME =~ u_CPU/u_LSU/u_EXT/req_wdata*_i_1* ||
+    NAME =~ u_CPU/u_LSU/u_EXT/req_be_n*_i_1*
+}]
 
 # LSU request/writeback valids fan out to the bypass compares and the
 # controller ready gates.
