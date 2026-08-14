@@ -72,6 +72,17 @@ module XIU (
     logic     flush_bcast;
 
     data_t alu_result;
+    data_t alu_binv;
+    logic  alu_cin;
+    logic  alu_c16;
+    logic [15:0] alu_lo;
+    logic [15:0] alu_hi0;
+    logic [15:0] alu_hi1;
+    logic  alu_c31_0;
+    logic  alu_c31_1;
+    logic  alu_c31;
+    data_t alu_addsub;
+    logic  alu_slt;
 
     waddr_t lsu_addr;
 
@@ -102,6 +113,21 @@ module XIU (
 
         imm_low = {{11{v.imm[20]}}, v.imm};
 
+        // Carry-select add/sub/slt: the low half produces the carry into
+        // bit 16 while both upper-half sums run in parallel and are selected
+        // by that carry, so bits 16-31 no longer wait for the full 32-bit
+        // carry chain.  The signed compare uses the overflow-safe identity
+        // a < b = ~(a31 ^ b31 ^ c31) with c31 the two's-complement carry
+        // out of the subtraction.
+        alu_cin  = v.OpSub == OpAlu_t'(AluSub) || v.OpSub == OpAlu_t'(AluSlt);
+        alu_binv = alu_cin ? ~v.Rs2.rdata : v.Rs2.rdata;
+        {alu_c16, alu_lo} = v.Rs1.rdata[15:0] + alu_binv[15:0] + alu_cin;
+        {alu_c31_0, alu_hi0} = v.Rs1.rdata[31:16] + alu_binv[31:16];
+        {alu_c31_1, alu_hi1} = v.Rs1.rdata[31:16] + alu_binv[31:16] + 1'b1;
+        alu_addsub = {alu_c16 ? alu_hi1 : alu_hi0, alu_lo};
+        alu_c31    = alu_c16 ? alu_c31_1 : alu_c31_0;
+        alu_slt    = ~(v.Rs1.rdata[31] ^ alu_binv[31] ^ alu_c31);
+
         // Single merged 9-way result select: the BJU link value or one of
         // the eight ALU results.  The selector is normalized to one fixed
         // BJU entry so a BJU's OpSub never selects an adder-using ALU op,
@@ -109,9 +135,9 @@ module XIU (
         wbu_sel = is_bju ? 4'b1000 : {1'b0, OpAlu_t'(v.OpSub)};
         unique case (wbu_sel)
             4'b1000: alu_result = pc_ext(v.PC) + 32'd4;
-            4'b0000: alu_result = v.Rs1.rdata + v.Rs2.rdata;
-            4'b0001: alu_result = v.Rs1.rdata - v.Rs2.rdata;
-            4'b0010: alu_result = {31'b0, ($signed(v.Rs1.rdata) < $signed(v.Rs2.rdata))};
+            4'b0000: alu_result = alu_addsub;
+            4'b0001: alu_result = alu_addsub;
+            4'b0010: alu_result = {31'b0, alu_slt};
             4'b0011: alu_result = v.Rs1.rdata & v.Rs2.rdata;
             4'b0100: alu_result = v.Rs1.rdata | v.Rs2.rdata;
             4'b0101: alu_result = v.Rs1.rdata ^ v.Rs2.rdata;
