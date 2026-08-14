@@ -27,6 +27,8 @@ module RRU (
 
     input  logic LSU_WBU_valid,
     input  WBU_t LSU_WBU_data,
+    input  logic LSU_RAW_valid,
+    input  WBU_t LSU_RAW_data,
     output logic WBU_LSU_ready,
 
     output logic     RRU_IXU_valid,
@@ -713,8 +715,12 @@ module RRU (
                 bpu_fu_bypass.Rs1.byp   = MUL_WBU_valid && MUL_WBU_data.prd == v.Rs1.prs ? BypRdy : v.Rs1.byp;
             end
             BypLsu: begin
-                bpu_fu_bypass.Rs1.rdata = LSU_WBU_data.wdata;
-                bpu_fu_bypass.Rs1.byp   = LSU_WBU_valid && LSU_WBU_data.prd == v.Rs1.prs ? BypRdy : v.Rs1.byp;
+                bpu_fu_bypass.Rs1.rdata =
+                    (LSU_RAW_valid && LSU_RAW_data.prd == v.Rs1.prs) ? LSU_RAW_data.wdata :
+                    LSU_WBU_data.wdata;
+                bpu_fu_bypass.Rs1.byp =
+                    ((LSU_RAW_valid && LSU_RAW_data.prd == v.Rs1.prs) ||
+                     (LSU_WBU_valid && LSU_WBU_data.prd == v.Rs1.prs)) ? BypRdy : v.Rs1.byp;
             end
         endcase
 
@@ -731,8 +737,12 @@ module RRU (
                 bpu_fu_bypass.Rs2.byp   = MUL_WBU_valid && MUL_WBU_data.prd == v.Rs2.prs ? BypRdy : v.Rs2.byp;
             end
             BypLsu: begin
-                bpu_fu_bypass.Rs2.rdata = LSU_WBU_data.wdata;
-                bpu_fu_bypass.Rs2.byp   = LSU_WBU_valid && LSU_WBU_data.prd == v.Rs2.prs ? BypRdy : v.Rs2.byp;
+                bpu_fu_bypass.Rs2.rdata =
+                    (LSU_RAW_valid && LSU_RAW_data.prd == v.Rs2.prs) ? LSU_RAW_data.wdata :
+                    LSU_WBU_data.wdata;
+                bpu_fu_bypass.Rs2.byp =
+                    ((LSU_RAW_valid && LSU_RAW_data.prd == v.Rs2.prs) ||
+                     (LSU_WBU_valid && LSU_WBU_data.prd == v.Rs2.prs)) ? BypRdy : v.Rs2.byp;
             end
         endcase
     endfunction
