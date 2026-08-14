@@ -155,8 +155,6 @@ module EXT (
     logic hit;
     logic abort_i;
     logic abort_q;
-    logic hitq_valid;
-    WBU_t hitq_data;
     logic load_issue;
     logic load_consume;
 
@@ -190,19 +188,45 @@ module EXT (
         end
     end
 
+    // Single write port for the valid planes.  BRAM inference rejects two
+    // write clauses with different addresses (init_cnt versus wr_idx), so
+    // the address and per-plane write enables are muxed here first.
+    cache_idx_t            vw_addr;
+    logic [WORDS_PER_SECTOR-1:0] vw_en;
+    logic [WORDS_PER_SECTOR-1:0] vw_val;
     for (g = 0; g < WORDS_PER_SECTOR; g = g + 1) begin : gen_valid
-        logic mem [0:NSECT-1];
+        (* ram_style = "block" *) logic mem [0:NSECT-1];
         always_ff @(posedge clk) begin
             rd_valid[g] <= mem[rd_idx];
         end
         always_ff @(posedge clk) begin
-            if (ext_state == INITING) mem[init_cnt] <= 1'b0;
-            else if (wr_valid_en && wr_wsel == g[WSEL_W-1:0])
-                mem[wr_idx] <= wr_valid_val;
-            else if (wr_clear_en) mem[wr_idx] <= 1'b0;
+            if (vw_en[g]) mem[vw_addr] <= vw_val[g];
         end
     end
     endgenerate
+
+    always_comb begin : valid_wport
+        integer p;
+        vw_en  = '0;
+        vw_val = '0;
+        if (ext_state == INITING) begin
+            // Walk clears one whole sector per cycle.
+            vw_addr = init_cnt;
+            vw_en   = '1;
+        end
+        else begin
+            vw_addr = wr_idx;
+            // The addressed word is written with its value; on an allocation
+            // the other three words of the sector are cleared.
+            vw_en[wr_wsel]  = wr_valid_en;
+            vw_val[wr_wsel] = wr_valid_val;
+            for (p = 0; p < WORDS_PER_SECTOR; p = p + 1) begin
+                if (wr_clear_en && p[WSEL_W-1:0] != wr_wsel) begin
+                    vw_en[p] = 1'b1;
+                end
+            end
+        end
+    end
 
     (* ram_style = "block" *) cache_tag_t c_tag [0:NSECT-1];
     always_ff @(posedge clk) begin
@@ -242,6 +266,7 @@ module EXT (
 
     logic store_active;
     logic store_match;
+    logic store_match_q;
     logic store_write;
     logic ldb_inval;
     logic stb_inval;
@@ -286,14 +311,11 @@ module EXT (
         req_rsp_valid = req_state && req_cyc >= cyc_t'(RAM_CYC - 1) && !req_oplsu[2];
 
         RAM_ing_ready = !rst && !tmp_state && working;
-        // The response channel must drain before another load starts (a
-        // fresh hit would overwrite the pending hitq entry).  The SRAM read
-        // itself is never extended: a miss captures its response into the
-        // two-slot FIFO and the next request switches the pins on the
-        // response edge, keeping the baseline 3-cycle latency.
-        channel_ok =
-            (!hitq_valid || XIU_RAM_ready) &&
-            (!ram_xiu_rsp_valid || XIU_RAM_ready);
+        // The response channel must drain before another load starts.  The
+        // SRAM read itself is never extended: a miss captures its response
+        // into the two-slot FIFO and the next request switches the pins on
+        // the response edge, keeping the baseline 3-cycle latency.
+        channel_ok = !ram_xiu_rsp_valid || XIU_RAM_ready;
         rsp_full = rsp_valid && rsp1_valid;
         ing_is_hold = hold_valid;
 
@@ -469,29 +491,38 @@ module EXT (
         fill_match_i = rd_tag == load_word[19:IDX_W+2];
 
         // The registered abort reclaims the speculative read one cycle after
-        // the decision, so the BRAM read only feeds the hitq/abort registers.
+        // the decision, so the BRAM read only feeds the response FIFO and
+        // the abort register.
         abort_i = hit;
 
-        load_consume = (hitq_valid && XIU_RAM_ready) ||
-            (ram_xiu_rsp_valid && XIU_RAM_ready);
+        load_consume = ram_xiu_rsp_valid && XIU_RAM_ready;
 
-        // Answer merge: the SRAM response (miss) and the hit queue never
-        // coincide for a single outstanding load.
-        RAM_XIU_valid = hitq_valid || ram_xiu_rsp_valid;
-        RAM_XIU_data  = hitq_valid ? hitq_data : ram_xiu_rsp_data;
+        // The answer comes from the shared response FIFO: a hit captures its
+        // word into the FIFO head one cycle after the lookup, a miss uses
+        // the normal SRAM response capture, and both drain through the same
+        // presentation path (no extra answer mux).
+        RAM_XIU_valid = ram_xiu_rsp_valid;
+        RAM_XIU_data  = ram_xiu_rsp_data;
 
         // Cache writes, all sourced from the registered SRAM-side fields.
         // The word store refreshes its line only when the sector is already
         // resident (stores never allocate); byte accesses invalidate their
         // word when resident.  The match uses the plane read taken at the
         // request's own issue edge.
+        // The store/byte cache update runs on the second SRAM cycle from the
+        // match captured on the first, so the tag compare -> write-enable
+        // path gets a whole cycle and stays off the SRAM-issue critical
+        // path.  req_addr/req_wdata are registered and stable for the whole
+        // three-cycle access.
         store_match = rd_tag == req_addr[21:IDX_W+4];
         store_active = req_state && req_src && req_oplsu[2] &&
             req_cyc == cyc_t'(0);
-        store_write = cache_en && store_active && req_oplsu[1] && store_match;
-        ldb_inval   = req_state && req_cyc == cyc_t'(0) && req_src &&
-            cache_en && !req_oplsu[2] && !req_oplsu[1] && store_match;
-        stb_inval   = cache_en && store_active && !req_oplsu[1] && store_match;
+        store_write = cache_en && req_state && req_src && req_oplsu[2] &&
+            req_oplsu[1] && req_cyc == cyc_t'(1) && store_match_q;
+        ldb_inval   = cache_en && req_state && req_src && !req_oplsu[2] &&
+            !req_oplsu[1] && req_cyc == cyc_t'(1) && store_match_q;
+        stb_inval   = cache_en && req_state && req_src && req_oplsu[2] &&
+            !req_oplsu[1] && req_cyc == cyc_t'(1) && store_match_q;
 
         // The fill is dropped, never replayed, when a store or byte access
         // is active on the same cycle: dropping only loses a fill, while
@@ -544,29 +575,15 @@ module EXT (
         end
     end
 
-    always_ff @(posedge clk) begin : hitq_ff
-        if (rst) begin
-            hitq_valid <= 1'b0;
-        end
-        else begin
-            if (hitq_valid && XIU_RAM_ready) hitq_valid <= 1'b0;
-            if (hit) begin
-                hitq_valid       <= 1'b1;
-                hitq_data        <= '0;
-                hitq_data.prd    <= load_data.prd;
-                hitq_data.old_wd <= load_data.old_wd;
-                hitq_data.wdata  <= rd_data[{load_word[1:0], 5'b0} +: 32];
-`ifdef SIMU
-                hitq_data.Commit      <= load_data.Commit;
-                hitq_data.Commit.data <= rd_data[{load_word[1:0], 5'b0} +: 32];
-`endif
-            end
-        end
-    end
-
     always_ff @(posedge clk) begin : abort_ff
         if (rst) abort_q <= 1'b0;
         else abort_q <= abort_i;
+    end
+
+    always_ff @(posedge clk) begin : store_match_ff
+        if (rst) store_match_q <= 1'b0;
+        else if (req_state && req_src && req_cyc == cyc_t'(0))
+            store_match_q <= store_match;
     end
 
     //=========================================================================
@@ -660,6 +677,24 @@ module EXT (
             rsp1_valid <= 1'b0;
         end
         else begin
+            // A hit captures its word into the FIFO head one cycle after the
+            // lookup.  The FIFO is necessarily empty here: a load issues
+            // only once the answer channel has drained, and no other load is
+            // in flight.
+            if (hit) begin
+                rsp_valid  <= 1'b1;
+                rsp_shift  <= '0;
+                rsp_oplsu  <= LsuLdW;
+                rsp_rdata  <= rd_data[{load_word[1:0], 5'b0} +: 32];
+                rsp_prd    <= load_data.prd;
+                rsp_old_wd <= load_data.old_wd;
+                rsp_src    <= 1'b1;
+`ifdef SIMU
+                rsp_Commit      <= load_data.Commit;
+                rsp_Commit.data <= rd_data[{load_word[1:0], 5'b0} +: 32];
+`endif
+            end
+
             // Capture the live response unless the empty buffer presented it
             // combinationally and the downstream consumed it this cycle.
             live_capture = req_rsp_valid && (rsp_valid || !out_RAM_shake);

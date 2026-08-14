@@ -641,3 +641,56 @@ index/tag slices on `ing_RAM_addr`/`req_addr` were taken at word-address
 bit positions even though `addr_sub_t` keeps byte-address indices [21:2]
 (index word[11:2] = byte[13:4], tag word[19:12] = byte[21:14]).  Both
 produced wrong answers before being fixed.
+
+### Wider index (IDX_W=12, 64 KiB) does not pay
+
+At IDX_W=12 (4096 sectors) the B row and every C row land on disjoint set
+ranges, so hits jump to 1,682,561 (B + nearly all C loads) and fills drop
+to 95,338, yet matrix only reaches 8,129,048 cycles, 180k worse than the
+1024-sector build.  Once the C loads hit, the SRAM frees ~2/3 of its time
+and the loop becomes bound by the single-slot hit queue draining against
+the MUL/ADD/store chain in WBU: eight back-to-back hit answers collide with
+the multiply results instead of being spaced by the 3-cycle SRAM cadence as
+in the miss path.  The cache is no longer the bottleneck; a faster
+multiply/ALU/store chain would be needed to exploit the extra hits.  Kept
+IDX_W=10 (16 KiB) as the cycle optimum.
+
+### Timing: the valid planes must be BRAM, not distributed RAM
+
+The first 189.5 MHz synthesis of the 16 KiB cache failed with WNS -2.968.
+The worst path launched from the tag BRAM output, crossed the store-match
+compare and the write-address decode, and ended in the valid planes'
+distributed RAM (RAMD64E) data input: 8 logic levels and 4.31 ns of route.
+Marking the four valid planes `ram_style = "block"` moves them into BRAM
+and removes both the LUTRAM read mux from the hit path and the write
+decode from the store path.  The straightforward attribute alone did not
+infer BRAM (Vivado rejects two write clauses with different addresses,
+init_cnt versus wr_idx), so the valid write port was rewritten with one
+muxed address and per-plane enables; synthesis then mapped the planes to
+BRAM18s.
+
+With the valid planes in BRAM, the routed WNS at 189.5 MHz improves from
+-2.968 to -0.408, and the worst path moves off the cache entirely: it is
+the pre-existing LSU WBU head -> RRU merge -> XIU skid chain
+(reg_wbu_data[wdata][4] -> skd_WBU_data[wdata][16], 5 logic levels and
+4.42 ns of route).  The baseline pblocked design was -0.045 there, so the
+cache's presence still perturbs placement by ~0.36 ns.  Expanding the
+pblock to SLICE_X0Y50:SLICE_X55Y160 made it worse (-0.651), so the compact
+SLICE_X0Y55:SLICE_X45Y150 pblock is kept.  The hit answer was then folded
+into the existing response FIFO (removing the hitq_valid ? hitq_data :
+SRAM-response mux from the EXT -> LSU -> WBU data path and dropping the
+hitq term from the issue-ready gate); this is cycle-neutral in simulation
+and left the routed WNS at -0.420, with the critical path moving to the
+valid/tag BRAM write-enable driven by the store-match compare.  Pipelining
+the store refresh and byte invalidation onto the second SRAM cycle (the
+match is captured on the first; req_addr/req_wdata are stable for the whole
+three-cycle access) takes that compare off the issue path: phys_opt_design
+then reports WNS +0.009/TNS 0, and the routed WNS lands at -0.303.
+
+The remaining 0.26 ns against the cacheless -0.045 is placement noise on
+the pre-existing LSU WBU head -> RRU merge -> XIU skid chain (the netlist
+change re-places that route-dominated path).  At the 189.5 MHz ceiling this
+still costs more than the 838k-cycle matrix gain saves
+(44,554,629 cycles / 189.5 MHz = 240 ms; the timing-constrained ~179 MHz
+would be ~249 ms), so the next step is placement closure (LOC the cache
+BRAMs beside the EXT slice logic, or pin the WBU chain) before a board run.
