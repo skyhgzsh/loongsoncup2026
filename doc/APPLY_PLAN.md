@@ -115,6 +115,18 @@ tie-off 后恒为 1，整条 src mux 从响应展示与 channel_ok/CE 链上删�
 req_wdata CE（190）与 LSU op[2]/valid -> BSE req_be_n（196/200）。
 周期 41,077,440 拍：190MHz≈221ms、196MHz≈214.6ms、200.4MHz≈210ms。
 
+**XDC 扇出复制（保留）**：对 EXT 的 req_cyc/hold_pop/req_old_wd(CE) 与
+LSU 的 reg_xiu_req_valid/reg_wbu_valid 加 MAX_FANOUT 复制后，200.0MHz
+从 -0.428 改善到 -0.141。随后 196.0-205.0MHz 0.1MHz 全扫描：全负，最优
+199.9/-0.127、200.0/-0.141、196.3/-0.146。200 的最差路径是 XIU WBU 头
+-> RRU 旁路 -> 移位器 -> skd（背靠背 ALU 链）。
+
+**其余时序尝试（已回退）**：XIU WBU 数据 32 位的 MAX_FANOUT 复制
+（199.9/-0.476，复制缓冲加级）、XIU 本地 ALU 旁路（199.9/-1.058，
+prd 比较与 mux 加在 ALU 数据路径上）、evolve core pblock（200/-0.478，
+控制器被挤出）。结论与 evolve 一致：任何加在 BPU 操作数/ALU 数据路径上的
+组合逻辑都亏，pblock 扰动控制器。当前距 210ms 还差 200MHz 下 ~0.14ns。
+
 ### 3.3 BJU OpSub 码重排（逻辑，零风险）—— 对应 evolve `7ab90e5`
 
 - **内容**：`BjuBeq/BjuLnk/BjuJrl = 3'b011/101/111`，避开 ALU 的
