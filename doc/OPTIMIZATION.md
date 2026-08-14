@@ -833,3 +833,14 @@ the late response through the adder; the XIU-side MUL-only version leaves
 the ALU path untouched (WNS -0.203 at 189.5 MHz, limited by the BSE
 req_state -> be_n pin path).  A 185.5-193 MHz sweep is in progress to find
 the highest closing point: 191 MHz is the 230 ms break-even.
+
+The sweep came back all-negative: 185.5 -0.258, 186.5 -0.564, 187.5 -0.438,
+188.5 -0.436, 190.0 -0.488, 190.5 -0.346, 191.0 -0.378, 191.5 -0.461,
+191.8 -0.415, 191.9 -0.446, 192.0 -0.139 (reproducible across two builds),
+192.1 -0.383, 192.2 -0.435, 192.3 -0.466, 192.4 -0.652, 192.5 -0.487,
+193.0 -0.384.  The best point is 192.0 MHz at -0.139 ns; its worst path is
+EXT rsp_valid -> LSU request-valid: the answer-FIFO fullness gate ->
+controller ready -> request accept -> LSU ready -> issue -> request valid,
+six levels of handshake logic.  No point >= 190.15 MHz (the 225 ms compute
+break-even for 42,783,408 cycles) closes, so the 230 ms goal is ~0.14 ns
+short at the best operating point.
