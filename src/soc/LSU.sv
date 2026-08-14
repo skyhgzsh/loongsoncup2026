@@ -110,6 +110,7 @@ module LSU (
     (* dont_touch = "true" *) logic reg_xiu_is_uart;
     logic      reg_xiu_req_accept;
     logic      reg_xiu_store;
+    logic      reg_store_ready;
     logic      reg_xiu_req_ready_to_mem;
     Rsrc_t     rs2_byp;
 
@@ -342,7 +343,7 @@ module LSU (
         // loopback update of the request slot itself (see always_ff below),
         // so a store reaches BSE/EXT only after its rs2 is already valid.
         reg_xiu_store            = reg_xiu_req_data.op[2];
-        reg_xiu_req_ready_to_mem = !reg_xiu_store || reg_xiu_req_data.Rs2.byp == BypRdy;
+        reg_xiu_req_ready_to_mem = !reg_xiu_store || reg_store_ready;
 
         bse_xiu_req_valid = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_base;
         bse_xiu_req_data  = reg_xiu_req_data;
@@ -383,6 +384,7 @@ module LSU (
         if (rst) begin
             reg_xiu_req_valid <= 1'b0;
             reg_xiu_req_data  <= '0;
+            reg_store_ready   <= 1'b0;
         end
         else if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
             reg_xiu_req_valid <= lsu_eff_valid;
@@ -394,6 +396,10 @@ module LSU (
                 rs2_byp              = lsu_rs2_bypass(lsu_eff_data.Rs2);
                 reg_xiu_req_data.Rs2 <= rs2_byp;
                 reg_xiu_req_data.data <= rs2_byp.rdata;
+                reg_store_ready      <= !lsu_eff_data.op[2] || rs2_byp.byp == BypRdy;
+            end
+            else begin
+                reg_store_ready <= 1'b0;
             end
         end
         else if (reg_xiu_store && reg_xiu_req_data.Rs2.byp != BypRdy) begin
@@ -406,11 +412,13 @@ module LSU (
                 reg_xiu_req_data.Rs2.byp  <= BypRdy;
                 reg_xiu_req_data.Rs2.rdata <= wbu_in_data.wdata;
                 reg_xiu_req_data.data      <= wbu_in_data.wdata;
+                reg_store_ready            <= 1'b1;
             end
             else begin
                 rs2_byp              = lsu_rs2_bypass(reg_xiu_req_data.Rs2);
                 reg_xiu_req_data.Rs2 <= rs2_byp;
                 reg_xiu_req_data.data <= rs2_byp.rdata;
+                reg_store_ready      <= rs2_byp.byp == BypRdy;
             end
         end
     end
