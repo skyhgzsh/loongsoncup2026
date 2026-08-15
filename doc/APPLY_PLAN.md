@@ -279,6 +279,8 @@ apply 基线 200.0MHz 为 WNS -0.141（确定性局部最优），前几条违�
 | ALU 尾部 3 选 1（统一 add/sub 加法器） | -0.483 | 回退，布局重播种暴露 EXT CE 墙 |
 | head flop + 操作数 mux LUT 精准 LOC | -0.470 | 回退 |
 | RRU 影子 prd 选择 + XIU 本地头 mux | -0.846 | 回退，选择链成为新墙 |
+| 摘 RRU 冗余 !rst 门 | -0.597 | 回退 |
+| XIU/RRU keep_hierarchy=yes | -0.618 | 回退 |
 
 结论：200MHz 静态 WNS≥0 未达成。现有约束集是多次实测后的确定性局部最优，
 ALU 链、跨域 CE 链、BSE be_n 链三条路径同时贴着 5.0ns，任何单点扰动都会
