@@ -130,3 +130,15 @@ valid 链锁死；随后 IFU 卡在 FILLING，fib 全部错。已整体回退到
   之间的一拍解耦；不要用组合直通替代它。
 - RAT 双写与 FLT 计数器逻辑单独建分支验证：先用 lane1 固定为 0 的方式
   回归单发射周期不变，再逐步打开 pair 接受。
+
+### 7.1 第二轮尝试（仍回退）
+
+把 WAW/RAW 移到 IFU、`ready[1]` 只依赖寄存器状态后，Verilator 仍报
+`rru_ifu_ready → res_IFU_RRU_valid → RRU.flush → ...` 的 UNOPTFLAT；即使
+摘掉 ready 上的 `!flush` 也未消除，fib 依旧全错。判断为组合直通握手与
+`RRU.flush`/PCU 之间的分析环。下一轮固定采用：
+
+- IFU 输出恢复 2 项 pair 缓冲（reg/skd 弹性对），不再组合直通；
+- `RRU_IFU_ready[1:0]` 用寄存器输出（一拍 ready 延迟由 pair 缓冲吸收），
+  彻底切断 ready 与 PCU/valid 的组合依赖；
+- 先只打开 lane0 验证周期不变，再逐步开放 lane1。
