@@ -221,9 +221,19 @@ module IFU (
     logic [57:0]   ICU_inst_pair;
     inst_pre_dec_t ICU_inst_dec;
 
+    inst_t         ICU_inst_out1;
+    inst_pre_dec_t ICU_inst_dec1;
+
     logic     res_IFU_RRU_valid;
     IFU_RFU_t res_IFU_RRU_data;
     logic     res_RRU_IFU_ready;
+
+    logic     pref_valid;
+    IFU_RFU_t pref_data;
+    PC_t      pref_npc;
+    logic     can_prefetch;
+    logic     pref_take;
+    IFU_RFU_t pref_nxt;
 
     logic flush;
 
@@ -238,29 +248,78 @@ module IFU (
                        ICU_inst_pair[57:29] : ICU_inst_pair[28:0];
         ICU_inst_dec = inst_pre_decode(ICU_inst_out, {PCU_top, PCU_tag, PCU_idx, PCU_off});
 
+        // The pair word after ICU_inst_out is only a valid next instruction
+        // on an even fetch whose prediction continues sequentially.
+        ICU_inst_out1 = ICU_inst_pair[57:29];
+        ICU_inst_dec1 = inst_pre_decode(ICU_inst_out1,
+            {PCU_top, PCU_tag, PCU_idx, PCU_off} + PC_t'(1));
+
         flush = XIU_OUT_valid && XIU_OUT_data.flush_valid;
 
-        res_IFU_RRU_valid = !rst && !flush && ICU_state == RUNNING && hit;
-
         nxt_PC                = ICU_inst_dec.NPC;
-        res_IFU_RRU_data.PC   = ICU_inst_dec.PC;
-        res_IFU_RRU_data.rs1  = ICU_inst_dec.rs1;
-        res_IFU_RRU_data.rs2  = ICU_inst_dec.rs2;
-        res_IFU_RRU_data.rd   = ICU_inst_dec.rd;
-        res_IFU_RRU_data.inst = ICU_inst_dec.inst;
+        if (pref_valid) begin
+            res_IFU_RRU_data = pref_data;
+            nxt_PC           = pref_npc;
+        end
+        else begin
+            res_IFU_RRU_data.PC   = ICU_inst_dec.PC;
+            res_IFU_RRU_data.rs1  = ICU_inst_dec.rs1;
+            res_IFU_RRU_data.rs2  = ICU_inst_dec.rs2;
+            res_IFU_RRU_data.rd   = ICU_inst_dec.rd;
+            res_IFU_RRU_data.inst = ICU_inst_dec.inst;
+        end
 
+        res_IFU_RRU_valid = !rst && !flush && ICU_state == RUNNING &&
+                            (pref_valid || hit);
         out_shake = res_IFU_RRU_valid && res_RRU_IFU_ready;
 
 `ifdef SIMU
         // Keep the original 32-bit instruction for difftest/Konata while the
         // compressed instruction remains the execution datapath encoding.
-        res_IFU_RRU_data.Commit      = '0;
-        res_IFU_RRU_data.Commit.cntr = PCU_cntr;
-        res_IFU_RRU_data.Commit.PC   = pc_ext({PCU_top, PCU_tag, PCU_idx, PCU_off});
-        res_IFU_RRU_data.Commit.inst = ICU_rawinst[{PCU_idx, PCU_off}];
-        res_IFU_RRU_data.Commit.NPC  = pc_ext(nxt_PC);
+        if (!pref_valid) begin
+            res_IFU_RRU_data.Commit      = '0;
+            res_IFU_RRU_data.Commit.cntr = PCU_cntr;
+            res_IFU_RRU_data.Commit.PC   = pc_ext({PCU_top, PCU_tag, PCU_idx, PCU_off});
+            res_IFU_RRU_data.Commit.inst = ICU_rawinst[{PCU_idx, PCU_off}];
+            res_IFU_RRU_data.Commit.NPC  = pc_ext(nxt_PC);
+        end
 `endif
 
+    end
+
+    always_comb begin : pref_comb
+        can_prefetch = !pref_valid && !PCU_off[OFF_L] && hit && !flush &&
+            ICU_state == RUNNING &&
+            nxt_PC == {PCU_top, PCU_tag, PCU_idx, PCU_off} + PC_t'(1);
+        pref_take = can_prefetch && res_IFU_RRU_valid && res_RRU_IFU_ready;
+
+        pref_nxt = '0;
+        pref_nxt.PC   = ICU_inst_dec1.PC;
+        pref_nxt.rs1  = ICU_inst_dec1.rs1;
+        pref_nxt.rs2  = ICU_inst_dec1.rs2;
+        pref_nxt.rd   = ICU_inst_dec1.rd;
+        pref_nxt.inst = ICU_inst_dec1.inst;
+`ifdef SIMU
+        pref_nxt.Commit      = '0;
+        pref_nxt.Commit.cntr = PCU_cntr + 1'b1;
+        pref_nxt.Commit.PC   = pc_ext({PCU_top, PCU_tag, PCU_idx, PCU_off} + PC_t'(1));
+        pref_nxt.Commit.inst = ICU_rawinst[{PCU_idx, PCU_off + 1'b1}];
+        pref_nxt.Commit.NPC  = pc_ext(ICU_inst_dec1.NPC);
+`endif
+    end
+
+    always_ff @(posedge clk) begin : pref_ff
+        if (rst || flush) begin
+            pref_valid <= 1'b0;
+        end
+        else if (out_shake && pref_valid) begin
+            pref_valid <= 1'b0;
+        end
+        else if (pref_take) begin
+            pref_valid <= 1'b1;
+            pref_data  <= pref_nxt;
+            pref_npc   <= ICU_inst_dec1.NPC;
+        end
     end
 
     always_ff @(posedge clk) begin : pcu_ff
