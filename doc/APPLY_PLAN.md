@@ -227,3 +227,58 @@ stream/mixed 基本不变
 
 即：即使 cache 迫使退回 185-188MHz，raw 旁路 + cache 的周期收益仍能把板级
 用时从当前 221ms 再压到 ~212-221ms。
+
+## 7. 全量移植（apply-all）与 200MHz 时序闭合攻坚（08-15）
+
+### 7.1 apply-all：含 MUL raw 旁路的完整移植
+
+在 apply 上补上唯一未落的 evolve 优化 `8ba48ce`，并修正为
+`MUL-rs2-only + BypLsu 门控`：
+
+- `LSU.sv` 暴露 pre-head 响应 `LSU_RAW_valid/data`；
+- `XIU.sv` 只对 `is_mul && Rs2.byp==BypLsu` 匹配 raw 响应并选择 src2；
+- `BypLsu` 门控防止被回收的物理寄存器误匹配新 load 的 raw 响应。
+
+功能：fib + stream/matrix/mixed/crypto 全过。周期：
+crypto 29,356,405→28,307,830（-1,048,575），总量 41,077,440→
+40,028,865。分支 `apply-all`（HEAD `db84850`）。
+
+时序：raw 数据从 SRAM 响应组合穿过 LSU/比对/选择后落 MUL B 口，成为
+全场最差路径。src2-only 版本 185.0/-0.439、190.0/-0.602、195.0/-0.580；
+175-195 全扫描无正 WNS，165-174.9 扫描闭合点为 170.8（+0.005，≈239.4ms）。
+raw 网复制、LSU+MUL pblock、RRU 侧比较、LSU 直连 MUL 四个变体均更差并
+回退。结论：raw 旁路与 200MHz 互斥，保留在 apply-all 作为低频率高 IPC
+实验分支。
+
+### 7.2 apply 的 200MHz 静态闭合攻坚（目标 WNS≥0）
+
+apply 基线 200.0MHz 为 WNS -0.141（确定性局部最优），前几条违例路径：
+
+1. XIU `reg_WBU_data[0] → skd_WBU_data[29]`：ALU 背靠背链（head 网 1.199ns
+   + 操作数 mux + 8×CARRY4 + 结果 mux），-0.141/-0.113/-0.110；
+2. BSE `req_src → EXT req_wdata CE`：跨域 CE 锥（末端 fo=46 网 1.707ns），
+   -0.133/-0.132；
+3. BSE `req_cyc → req_be_n D`：-0.118。
+
+本轮在“不改 flow”约束下实测并回退的全部变体：
+
+| 变体 | 200.0 WNS | 结论 |
+|---|---:|---|
+| apply 基线 | -0.141 | 保持 |
+| DSP48 加法器 | -2.329 | 回退 |
+| 16-bit carry-select add/sub | -1.001 | 回退 |
+| WBU 头数据显式复制 | -0.321 | 回退 |
+| WBU 缓冲寄存器小 pblock ×2 | -0.331/-0.350 | 回退 |
+| head bit0 扇出复制 | -0.367 | 回退 |
+| 去掉 byp 复制 | -0.384 | 回退 |
+| EXT CE 复制 20→8 | -0.141 | 中性，不保留 |
+| 4.9ns 过约束时钟 | （按 4.9ns 报）更差 | 回退 |
+| bit0 LOC 到加法器附近 | -0.469 | 回退 |
+| req_cyc→req_be_n set_max_delay | -0.398 | 回退 |
+| 去掉 rst 复制 | -0.842 | 回退 |
+
+结论：200MHz 静态 WNS≥0 未达成。现有约束集是多次实测后的确定性局部最优，
+ALU 链、跨域 CE 链、BSE be_n 链三条路径同时贴着 5.0ns，任何单点扰动都会
+把另一条顶出来。参考历史：193MHz 静态 -0.366 仍通过板测 221ms，因此
+200.0MHz 静态 -0.141 的现有位流是当前最值得上板验证的候选；静态 WNS≥0
+的硬门在“不改 flow”的约束内已无实测有效的剩余杠杆。
