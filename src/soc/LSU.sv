@@ -458,6 +458,17 @@ module LSU (
     logic skd_wbu_valid;
     WBU_t skd_wbu_data;
 
+    // Registered writeback phase.  The BaseRAM controller sits across the
+    // chip from the ExtRAM cache; the phase register keeps the long
+    // BSE -> EXT combinational route off the response-ready path.  The
+    // phase latches toward whichever side is presenting and holds while
+    // both are idle, so a sole presenter is captured immediately (stream
+    // sees BaseRAM responses with no extra latency) and only a true
+    // BSE/EXT collision costs one extra cycle.  Capture valid and the data
+    // mux honor the same phase, so a response is only ever captured with
+    // its own data.
+    logic reg_bse_prio_q;
+
     logic     ifu_out;
     logic     ifu_in_buf;
     RAM_IFU_t ifu_nxt;
@@ -503,16 +514,21 @@ module LSU (
     // buffer.  The selected source receives ready; all other sources
     // retain their response until a later cycle.
     always_comb begin
-        wbu_in_valid = bse_xiu_rsp_valid || ext_mem_rsp_valid ||
-                       ext_xiu_rsp_valid || urt_xiu_rsp_valid;
-        wbu_in_data = bse_xiu_rsp_valid ? bse_xiu_rsp_data :
+        // The capture valid and the data select honor the same registered
+        // phase, so a response is only ever captured when its own data is
+        // selected.
+        wbu_in_valid = (reg_bse_prio_q && bse_xiu_rsp_valid) ||
+                       (!reg_bse_prio_q && (ext_mem_rsp_valid ||
+                                            ext_xiu_rsp_valid ||
+                                            urt_xiu_rsp_valid));
+        wbu_in_data = reg_bse_prio_q ? bse_xiu_rsp_data :
                       ext_mem_rsp_valid ? ext_mem_rsp_data :
                       ext_xiu_rsp_valid ? ext_xiu_rsp_data :
                       urt_xiu_rsp_data;
         wbu_in_ready = !skd_wbu_valid;
-        bse_xiu_rsp_ready = wbu_in_ready;
-        ext_xiu_rsp_ready = wbu_in_ready && !bse_xiu_rsp_valid;
-        urt_xiu_rsp_ready = wbu_in_ready && !bse_xiu_rsp_valid &&
+        bse_xiu_rsp_ready = wbu_in_ready && reg_bse_prio_q;
+        ext_xiu_rsp_ready = wbu_in_ready && !reg_bse_prio_q;
+        urt_xiu_rsp_ready = wbu_in_ready && !reg_bse_prio_q &&
                             !ext_mem_rsp_valid && !ext_xiu_rsp_valid;
 
         LSU_WBU_valid = reg_wbu_valid;
@@ -526,10 +542,25 @@ module LSU (
         // routing, so dropping one LUT level is worth the duplicated select
         // term.
         wbu_nxt = skd_wbu_valid ? skd_wbu_data :
-                  bse_xiu_rsp_valid ? bse_xiu_rsp_data :
+                  reg_bse_prio_q ? bse_xiu_rsp_data :
                   ext_mem_rsp_valid ? ext_mem_rsp_data :
                   ext_xiu_rsp_valid ? ext_xiu_rsp_data :
                   urt_xiu_rsp_valid ? urt_xiu_rsp_data : '0;
+    end
+
+    always_ff @(posedge clk) begin : bse_prio_ff
+        if (rst) begin
+            reg_bse_prio_q <= 1'b0;
+        end
+        else begin
+            if (bse_xiu_rsp_valid) begin
+                reg_bse_prio_q <= 1'b1;
+            end
+            else if (ext_mem_rsp_valid || ext_xiu_rsp_valid ||
+                     urt_xiu_rsp_valid) begin
+                reg_bse_prio_q <= 1'b0;
+            end
+        end
     end
 
     always_ff @(posedge clk) begin : wbu_rsp_ff
