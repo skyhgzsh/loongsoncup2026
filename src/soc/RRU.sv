@@ -464,6 +464,10 @@ module RRU (
     logic rs1_valid;
     logic rs2_valid;
     logic rd_ready;
+    (* max_fanout = 2 *) logic rfu_lsu_valid;
+    (* max_fanout = 4 *) logic [PHY_GPR_W-1:0] rau_prd;
+    (* max_fanout = 4 *) logic [PHY_GPR_W-1:0] rau_prs1;
+    (* max_fanout = 4 *) logic [PHY_GPR_W-1:0] rau_prs2;
 
     logic rs1_bypass;
     logic rs2_bypass;
@@ -483,12 +487,16 @@ module RRU (
     always_comb begin : rfu_comb
         RFU_BPU_valid = !rst && reg_state[1] && !flush && reg_RFU_BPU_valid;
 
+        rau_prd  = RAU_RFU_data.prd;
+        rau_prs1 = RAU_RFU_data.prs1;
+        rau_prs2 = RAU_RFU_data.prs2;
+
         imm_low  = {{11{RAU_RFU_data.imm[20]}}, RAU_RFU_data.imm};
         imm_high = {RAU_RFU_data.imm[19:0], 12'b0};
 
-        rs1_valid = RAU_RFU_data.prs1 == 0 || RFU_state[RAU_RFU_data.prs1] == WBU_state[RAU_RFU_data.prs1];
-        rs2_valid = RAU_RFU_data.prs2 == 0 || RFU_state[RAU_RFU_data.prs2] == WBU_state[RAU_RFU_data.prs2];
-        rd_ready  = RAU_RFU_data.prd == 0 || RFU_state[RAU_RFU_data.prd] == WBU_state[RAU_RFU_data.prd];
+        rs1_valid = rau_prs1 == 0 || RFU_state[rau_prs1] == WBU_state[rau_prs1];
+        rs2_valid = rau_prs2 == 0 || RFU_state[rau_prs2] == WBU_state[rau_prs2];
+        rd_ready  = rau_prd == 0 || RFU_state[rau_prd] == WBU_state[rau_prd];
 
         RFU_input_ready = !rst && reg_state[1] && !flush && !skd_RFU_BPU_valid;
 
@@ -512,7 +520,7 @@ module RRU (
         res_RFU_BPU.ard    = RAU_RFU_data.ard;
         res_RFU_BPU.prd    = RAU_RFU_data.prd;
         res_RFU_BPU.old_wd = RAU_RFU_data.old_wd;
-        res_RFU_BPU.old_Fu = RFU_owner[RAU_RFU_data.prd];
+        res_RFU_BPU.old_Fu = RFU_owner[rau_prd];
         res_RFU_BPU.Fu     = RAU_RFU_data.Fu;
         res_RFU_BPU.OpSub  = RAU_RFU_data.OpSub;
         res_RFU_BPU.imm    = RAU_RFU_data.imm;
@@ -566,11 +574,12 @@ module RRU (
             RAU_RFU_data.imm_zero &&
             (rs1_valid || rs1_bypass) && older_ok;
 
-        RFU_LSU_valid = store_fast && LSU_RFU_ready;
+        rfu_lsu_valid  = store_fast && LSU_RFU_ready;
+        RFU_LSU_valid  = rfu_lsu_valid;
         RFU_LSU_data  = res_RFU_BPU;
 
         res_RFU_BPU_shake = res_RFU_BPU_valid &&
-            (RFU_input_ready || RFU_LSU_valid);
+            (RFU_input_ready || rfu_lsu_valid);
 
         unique0 case (1'b1)
             reg_state[0]: begin
@@ -586,7 +595,7 @@ module RRU (
             end
             reg_state[1]: begin
                 RFU_pwen        = res_RFU_BPU_shake && |RAU_RFU_data.prd;
-                RFU_pwaddr      = RAU_RFU_data.prd;
+                RFU_pwaddr      = rau_prd;
                 RFU_state_wdata = ~RFU_state[RFU_pwaddr];
                 RFU_owner_wdata = (RAU_RFU_data.Fu == FuBju) ? BypAlu : byp_t'(RAU_RFU_data.Fu);
 
@@ -710,7 +719,7 @@ module RRU (
 
     always_comb begin : rfu_skd_comb
         BPU_RFU_ready   = !rst && reg_state[1] && !flush && !skd_BPU_IXU_valid;
-        RFU_RAU_ready   = RFU_LSU_valid ||
+        RFU_RAU_ready   = rfu_lsu_valid ||
             (RFU_input_ready && (!RAU_RFU_valid || rd_ready));
         RFU_BPU_data    = reg_RFU_BPU;
         reg_RFU_BPU_cap = rfu_bypass(reg_RFU_BPU);
@@ -719,7 +728,7 @@ module RRU (
         RFU_BPU_out = !reg_RFU_BPU_valid || BPU_RFU_ready;
         RFU_BPU_nxt = skd_RFU_BPU_valid ? skd_RFU_BPU_cap : res_RFU_BPU;
         RFU_BPU_in  = skd_RFU_BPU_valid ||
-            (res_RFU_BPU_valid && !RFU_LSU_valid);
+            (res_RFU_BPU_valid && !rfu_lsu_valid);
     end
 
     always_ff @(posedge clk) begin : rfu_skd_ff

@@ -53,7 +53,16 @@ module EXT_CACHE (
 
     output logic     CACHE_RAM_cancel,
     output waddr_t   CACHE_RAM_cancel_addr,
-    output logic     CACHE_RAM_cancel_same
+    output logic     CACHE_RAM_cancel_same,
+
+    // One-cycle-delayed cancel copy used only by the SRAM controller's
+    // early-abort path.  A hit that is still queued in the controller's
+    // hold buffer can start its SRAM read one cycle before its cancel
+    // arrives; the delayed copy still matches the request one cycle later,
+    // so the controller can cut that read short without putting the wide
+    // address compare on the dispatch/be_n gating path.
+    output logic     CACHE_RAM_cancel2,
+    output waddr_t   CACHE_RAM_cancel2_addr
 );
 
     // 16 KiB, word-granularity, direct-mapped, skewed address map:
@@ -172,6 +181,8 @@ module EXT_CACHE (
     waddr_t cancel_addr_comb;
     logic   cancel_q;
     waddr_t cancel_addr_q;
+    logic   cancel2_q;
+    waddr_t cancel2_addr_q;
 
     always_comb begin : dec_comb
         rd_index = {LSU_CACHE_data.addr[16], LSU_CACHE_data.addr[12:2]};
@@ -230,10 +241,6 @@ module EXT_CACHE (
         cancel_comb = fresh_hit;
         cancel_addr_comb = fresh_q_addr;
 
-        // Every store writes through and blindly invalidates its cached
-        // line (the index alone is always safe).  Keeping the tag out of the
-        // store write path keeps the data/tag BRAM address muxes off the
-        // critical paths.
         alloc_pop = ram_shake && pend[0].valid && pend[0].alloc &&
                     !(pend[0].suppress || RAM_CACHE_canceled) &&
                     !store_shake &&
@@ -271,16 +278,21 @@ module EXT_CACHE (
     always_ff @(posedge clk) begin : cancel_ff
         if (rst) begin
             cancel_q <= 1'b0;
+            cancel2_q <= 1'b0;
         end
         else begin
             cancel_q      <= cancel_comb;
             cancel_addr_q <= cancel_addr_comb;
+            cancel2_q     <= cancel_q;
+            cancel2_addr_q <= cancel_addr_q;
         end
     end
 
     assign CACHE_RAM_cancel      = cancel_q;
     assign CACHE_RAM_cancel_addr = cancel_addr_q;
     assign CACHE_RAM_cancel_same = waited_hit;
+    assign CACHE_RAM_cancel2      = cancel2_q;
+    assign CACHE_RAM_cancel2_addr = cancel2_addr_q;
 
     always_comb begin : hit_push_idx_comb
         if (!h_valid[0]) begin

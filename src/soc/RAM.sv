@@ -51,6 +51,8 @@ module RAM (
     // so the requester's response FIFO stays aligned.
     input  logic      XIU_RAM_cancel,
     input  waddr_t    XIU_RAM_cancel_addr,
+    input  logic      XIU_RAM_cancel2,
+    input  waddr_t    XIU_RAM_cancel2_addr,
     // Same-cycle retraction for a load whose hit was already known: no
     // address compare is needed because it targets the request captured this
     // cycle.
@@ -162,6 +164,8 @@ module RAM (
     logic     ing_is_hold;
     logic     hold_drop;
     logic     hold1_drop;
+    logic     abort_now;
+    logic     abort_push;
 
     logic RAM_ing_ready;
     logic ing_RAM_shake;
@@ -194,6 +198,20 @@ module RAM (
         hold_push   = !rst && !hold_full && XIU_RAM_valid && !hold_direct;
 
         ing_is_hold = hold_valid && !reg_ifu_valid && !hold_drop;
+
+        // A speculative load that is already on the SRAM when its hit is
+        // learned can still be cut short: deassert the SRAM controls and
+        // retire the controller one or two beats early.  The response order
+        // is preserved by pushing a canceled placeholder into the response
+        // FIFO at the same edge, so the cache's pend bookkeeping stays in
+        // step with the response stream.
+        abort_now = req_state && req_src && !req_oplsu[2] &&
+                    ((XIU_RAM_cancel &&
+                      (req_addr == XIU_RAM_cancel_addr[ADDR_SUB_H:ADDR_SUB_L])) ||
+                     (XIU_RAM_cancel2 &&
+                      (req_addr == XIU_RAM_cancel2_addr[ADDR_SUB_H:ADDR_SUB_L]))) &&
+                    (req_cyc < cyc_t'(RAM_CYC - 1));
+        abort_push = abort_now;
 
         ing_RAM_valid = reg_ifu_valid || ing_is_hold ||
             (XIU_RAM_valid && !req_busy && !hold_valid);
@@ -322,6 +340,18 @@ module RAM (
                 rsp_valid_q <= req_state && !req_oplsu[2] && !req_end &&
                                req_cyc >= cyc_t'(RAM_CYC - 2);
             end
+
+            // Retire the aborted speculative read one or more SRAM beats
+            // early.  This is only taken when the request is still in an
+            // early beat, so it cannot collide with the normal last-beat
+            // state update.
+            if (abort_now) begin
+                req_state  <= 1'b0;
+                req_busy   <= 1'b0;
+                req_cyc    <= '0;
+                rsp_valid_q <= 1'b0;
+                req_ce_n   <= 1'b1;
+            end
         end
     end
 
@@ -414,6 +444,7 @@ module RAM (
             end
         end
     end
+
 
     data_t        rsp_tdata;
     data_t        rsp_odata;
@@ -557,7 +588,7 @@ module RAM (
             // the placeholder response of a retracted hold entry, into the
             // first empty slot.  drop_pop is gated by !rsp_valid_q, so the
             // two cases never share an edge.
-            if ((rsp_valid_q && !comb_consumed) || drop_pop) begin
+            if ((rsp_valid_q && !comb_consumed) || drop_pop || abort_push) begin
                 rsp_valid[push_idx] <= 1'b1;
                 if (drop_pop) begin
                     f_canceled[push_idx] <= 1'b1;
@@ -569,6 +600,18 @@ module RAM (
                     f_src[push_idx]     <= 1'b1;
 `ifdef SIMU
                     f_Commit[push_idx]  <= hold_data.Commit;
+`endif
+                end
+                else if (abort_push) begin
+                    f_canceled[push_idx] <= 1'b1;
+                    f_shift[push_idx]   <= req_shift;
+                    f_oplsu[push_idx]   <= req_oplsu;
+                    f_rdata[push_idx]   <= '0;
+                    f_prd[push_idx]     <= req_prd;
+                    f_old_wd[push_idx]  <= req_old_wd;
+                    f_src[push_idx]     <= req_src;
+`ifdef SIMU
+                    f_Commit[push_idx]  <= req_Commit;
 `endif
                 end
                 else begin

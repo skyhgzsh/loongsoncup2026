@@ -236,6 +236,8 @@ module LSU (
     logic     ext_cache_cancel;
     waddr_t   ext_cache_cancel_addr;
     logic     ext_cache_cancel_same;
+    logic     ext_cache_cancel2;
+    waddr_t   ext_cache_cancel2_addr;
 
     logic     urt_xiu_req_valid;
     XIU_LSU_t urt_xiu_req_data;
@@ -310,7 +312,9 @@ module LSU (
           .XIU_RAM_ready   (ext_cache_rsp_ready),
           .XIU_RAM_cancel  (ext_cache_cancel),
           .XIU_RAM_cancel_addr(ext_cache_cancel_addr),
-          .XIU_RAM_cancel_same(ext_cache_cancel_same)
+          .XIU_RAM_cancel_same(ext_cache_cancel_same),
+          .XIU_RAM_cancel2 (ext_cache_cancel2),
+          .XIU_RAM_cancel2_addr(ext_cache_cancel2_addr)
 `ifdef SIMU,
           .trace_isu_valid (trace_ext_valid)
         , .trace_store_done(trace_ext_store_done)
@@ -340,7 +344,9 @@ module LSU (
         .CACHE_RAM_ready(ext_cache_rsp_ready),
         .CACHE_RAM_cancel(ext_cache_cancel),
         .CACHE_RAM_cancel_addr(ext_cache_cancel_addr),
-        .CACHE_RAM_cancel_same(ext_cache_cancel_same)
+        .CACHE_RAM_cancel_same(ext_cache_cancel_same),
+        .CACHE_RAM_cancel2(ext_cache_cancel2),
+        .CACHE_RAM_cancel2_addr(ext_cache_cancel2_addr)
     );
 
     URT u_URT (

@@ -476,3 +476,64 @@ load 延迟都被这堵墙盖住，纯流水线/组合优化无收益。出路�
 Builder 18-132 告警），属于非法收益，已移除。合法配置下 190MHz 前后最差
 路径回到 `op[2] -> we_n/be_n 门控 -> IOB`；下一步把 be_n 译码前移到请求槽
 （`XIU_LSU_t` 增加 4-bit `be_n` 字段），控制器只做 3 选 1。
+
+## 2026-08-15：ExtRAM cache 排队命中与 SRAM 提前终止
+
+基线为 `7e4d156`（周期 40,770,625：stream 3,932,289 / matrix 7,063,618 /
+mixed 414,345 / crypto 29,360,373）。复现 WNS：191.5 MHz **+0.002**、
+199.0 MHz **-0.212**、200.0 MHz **-0.214**。199 的最差路径是
+`XIU reg_WBU_data[wdata][3] -> RRU BPU 操作数捕获 -> 4 级移位器 ->
+XIU skd_WBU_data[wdata][23]`，逻辑仅 0.904ns、绕线 3.990ns，属移位器
+旁路链而非 cache。
+
+### 实测与结论
+
+- cache 扩容 4K→8K→16K：matrix 命中数和周期完全不变；4K 容量未饱和。
+- crypto 的结构性 0% 命中：每次 ldw 后紧跟同地址 stw（写穿失效），
+  且 512K 字随机域远大于可用 BRAM，直映 cache 无法帮助。
+- **组合 tag→ready**（waited hit 直接进 `CACHE_LSU_ready`）：matrix
+  7,063,618→6,844,738，但 191.5 的 WNS 直接崩到约 **-2.0**（BRAM tag
+  比较穿过 cache→LSU→XIU→RRU），不可接受。
+- **寄存器化 waited-hit**：把 tag 比较只在本地打一拍再参与 ready，
+  功能上拿到同样 6,616,738，但它的收益依赖 RAM hold 被压满；一旦去掉
+  hold 派发前取消，该分支几乎没有触发。
+- **hold 派发前取消**（在 `hold_pop/ing_is_hold` 加地址比较）：配合
+  abort 可达 matrix 6,616,738，但把 20 位比较放进了 `req_be_n`/hold 派发
+  门控链，post-place WNS 约 -0.55~-0.81，回退。
+- **lookahead hold**（RAM busy 时新 load 留一拍查 tag）：SRAM 读再省
+  218,880，但单槽被占一拍，matrix 反而 +656,640，回退。
+
+### 最终保留的修改
+
+1. cache 索引/标签位域参数化（`LOW_W/TAG_W`），便于后续换容量。
+2. cache 在 `cancel_q/cancel_addr_q` 之外新增延迟一拍的
+   `cancel2_q/cancel2_addr_q`，经 LSU/EXT 透传给 RAM。
+3. RAM 对已上 SRAM 的投机读做**提前终止**：`cancel` 或 `cancel2` 匹配
+   当前 `req_addr` 且在早期 beat 时，同拍释放控制器并把一个 `canceled`
+   占位响应按原顺序推进响应 FIFO，保证 pend/响应序对齐。
+
+结果：matrix 7,063,618 → **6,835,618（-228,000，-3.2%）**，总量
+40,770,625 → 40,542,625；stream/mixed/crypto/fib 不变且全过。实测
+post-physopt WNS：191.5 **+0.046**、199 **0.000**（与基线同频点基本
+一致，绕线后以最终 timing_summary 为准）。
+
+### 时序扫频与高扇出复制
+
+提前终止让布局噪声增大：190.00–195.00 按 0.05MHz 各跑一次，只有
+190.00 为正（+0.079），191.5 单次 -0.184、199 -0.272。191.5 最差路径
+回到 RRU `RFU_state` 分布式 RAM 的 WE 链（`prd` 与 `rfu_lsu_valid` 两条
+1ns 级高扇出网），与 cache 逻辑无直接耦合。
+
+对 `rau_prd/rau_prs1/rau_prs2`（max_fanout=4）、`rfu_lsu_valid`
+（max_fanout=2）、LSU `reg_xiu_req_accept`（max_fanout=8）做复制后：
+同 RTL 不同次布局 191.5 为 **-0.034** 或 **-0.214**、192 为 **-0.199~
+-0.241**、194 为 **-0.313**；post-physopt 在 0 附近抖动。说明该点设计
+已贴住工具布局噪声边界，必须用多点扫描挑选闭合实例；功能与周期不受
+这些属性影响。
+
+最终保留组合收敛为 **cancel2 提前终止 + RRU 两条高扇出复制**（回退了
+移位器 3 级化和 LSU CE 复制）。该组合单次复现 191.5 **-0.034**、
+192 **-0.241**、194 **-0.313**；距 210ms 所需的约 198MHz 仍差约
+0.25ns，且 crypto 29.36M 周期无法靠直映 cache 优化。后续方向是继续修
+RRU RFU_state/LSU 请求 CE 这两条关键路径，或对 crypto 做独立的访存/
+发射优化。
