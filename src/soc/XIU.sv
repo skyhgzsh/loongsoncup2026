@@ -87,15 +87,16 @@ module XIU (
         v = RRU_IXU_data;
 
         // Operands are consumed only when already ready; WBU/Fu bypass is
-        // handled by the BPU capture stage upstream.  A MUL consumer may
-        // also take its operand from the raw SRAM response, one cycle before
-        // the registered LSU writeback.  The data then lands directly in the
-        // MUL input register; ALU consumers keep the registered path so the
-        // late raw data never has to cross the adder into the WBU capture.
-        rs1_ready = v.Rs1.byp == BypRdy ||
-            (is_mul && LSU_RAW_valid && LSU_RAW_data.prd == v.Rs1.prs);
+        // handled by the BPU capture stage upstream.  A MUL consumer whose
+        // rs2 is still waiting on a load (BypLsu) may take that operand from
+        // the raw SRAM response, one cycle before the registered LSU
+        // writeback.  The BypLsu gate keeps a recycled physical register
+        // from matching a newer load's response, and keeping the compare off
+        // rs1 removes a mux level from the MUL A-port operand path.
+        rs1_ready = v.Rs1.byp == BypRdy;
         rs2_ready = v.Rs2.byp == BypRdy ||
-            (is_mul && LSU_RAW_valid && LSU_RAW_data.prd == v.Rs2.prs);
+            (is_mul && v.Rs2.byp == BypLsu && LSU_RAW_valid &&
+             LSU_RAW_data.prd == v.Rs2.prs);
 
         operands_ready = rs1_ready && rs2_ready;
 
@@ -192,9 +193,9 @@ module XIU (
         // MUL request to the external MUL module (accepted when issue=1).
         XIU_MUL_valid       = issue && is_mul;
         XIU_MUL_data        = '0;
-        XIU_MUL_data.src1   = (LSU_RAW_valid && LSU_RAW_data.prd == v.Rs1.prs) ?
-                              LSU_RAW_data.wdata : v.Rs1.rdata;
-        XIU_MUL_data.src2   = (LSU_RAW_valid && LSU_RAW_data.prd == v.Rs2.prs) ?
+        XIU_MUL_data.src1   = v.Rs1.rdata;
+        XIU_MUL_data.src2   = (v.Rs2.byp == BypLsu && LSU_RAW_valid &&
+                               LSU_RAW_data.prd == v.Rs2.prs) ?
                               LSU_RAW_data.wdata : v.Rs2.rdata;
         XIU_MUL_data.prd    = v.prd;
         XIU_MUL_data.old_wd = v.old_wd;
