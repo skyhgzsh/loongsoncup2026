@@ -40,6 +40,7 @@ module CPU2 (
     logic     ifu_rru2_valid1;
     IFU_RFU_t ifu_rru2_data1;
     logic     rru2_ifu_ready;
+    logic     rru2_ifu_ready1;
 
     logic     rau_rfu_valid0;
     RAU_RFU_t rau_rfu_data0;
@@ -108,6 +109,8 @@ module CPU2 (
     logic flush_req;
     logic branch_retired;
     logic rau_flush_busy;
+    logic rau_restore_valid;
+    pgr_t rau_restore_prd;
 
     // Merged writeback (single port for now).
     logic merged_wbu_valid;
@@ -128,7 +131,8 @@ module CPU2 (
         .IFU_RRU2_data0 (ifu_rru2_data0),
         .IFU_RRU2_valid1(ifu_rru2_valid1),
         .IFU_RRU2_data1 (ifu_rru2_data1),
-        .RRU2_IFU_ready(rru2_ifu_ready)
+        .RRU2_IFU_ready(rru2_ifu_ready),
+        .RRU2_IFU_ready1(rru2_ifu_ready1)
     );
 
     RAU2 u_RAU2 (
@@ -138,6 +142,7 @@ module CPU2 (
         .IFU_RRU2_valid1(ifu_rru2_valid1),
         .IFU_RRU2_data1 (ifu_rru2_data1),
         .RRU2_IFU_ready(rru2_ifu_ready),
+        .RRU2_IFU_ready1(rru2_ifu_ready1),
         .RAU_RFU_valid0(rau_rfu_valid0),
         .RAU_RFU_data0 (rau_rfu_data0),
         .RAU_RFU_valid1(rau_rfu_valid1),
@@ -147,7 +152,9 @@ module CPU2 (
         .WBU_RAU_old(merged_wbu_data.old_wd),
         .flush_req(flush_req),
         .branch_retired(branch_retired),
-        .flush_busy(rau_flush_busy)
+        .flush_busy(rau_flush_busy),
+        .RAU_restore_valid(rau_restore_valid),
+        .RAU_restore_prd(rau_restore_prd)
     );
 
     RFU2 u_RFU2 (
@@ -165,7 +172,9 @@ module CPU2 (
         .WBU0_valid(merged_wbu_valid),
         .WBU0_data (merged_wbu_data),
         .WBU1_valid(1'b0),
-        .WBU1_data ('0)
+        .WBU1_data ('0),
+        .RAU_restore_valid(rau_restore_valid),
+        .RAU_restore_prd(rau_restore_prd)
     );
 
     BPU2 u_BPU2 (
@@ -188,7 +197,8 @@ module CPU2 (
         .MUL_WBU_valid(mul_wbu_valid),
         .MUL_WBU_data (mul_wbu_data),
         .LSU_WBU_valid(lsu_wbu_valid),
-        .LSU_WBU_data (lsu_wbu_data)
+        .LSU_WBU_data (lsu_wbu_data),
+        .flush(flush_bcast)
     );
 
     XIU u_XIU0 (

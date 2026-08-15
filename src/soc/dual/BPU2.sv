@@ -44,7 +44,9 @@ module BPU2 (
     input  logic MUL_WBU_valid,
     input  WBU_t MUL_WBU_data,
     input  logic LSU_WBU_valid,
-    input  WBU_t LSU_WBU_data
+    input  WBU_t LSU_WBU_data,
+
+    input  logic flush
 );
 
     logic     q_valid [2];
@@ -96,7 +98,8 @@ module BPU2 (
         IXU0_data  = cap0;
         // Port 1 issues only ALU or MUL work.
         IXU1_valid = cap1_ready && cap1_fu_ok &&
-                     (q_data[1].Fu == FuAlu || q_data[1].Fu == FuMul);
+                     (q_data[1].Fu == FuAlu || q_data[1].Fu == FuMul) &&
+                     !(q_valid[0] && q_data[0].Fu == FuBju);
         IXU1_data  = cap1;
 
         // Accept a fresh pair whenever slot 0 is free (slot 1 is then free
@@ -110,6 +113,14 @@ module BPU2 (
             q_valid[1] <= 1'b0;
         end
         else begin
+            // Re-store the re-resolved operands every cycle so a source
+            // that becomes ready through the writeback broadcast stays
+            // resolved after its producer's broadcast moves on.
+            q_data[0].Rs1 <= cap0.Rs1;
+            q_data[0].Rs2 <= cap0.Rs2;
+            q_data[1].Rs1 <= cap1.Rs1;
+            q_data[1].Rs2 <= cap1.Rs2;
+
             if (BPU_RFU_ready) begin
                 q_valid[0] <= RFU_BPU_valid0;
                 q_data[0]  <= RFU_BPU_data0;
@@ -117,16 +128,24 @@ module BPU2 (
                 q_data[1]  <= RFU_BPU_data1;
             end
             else begin
-                // Slot 0 issued: slot 1 shifts into slot 0.
+                // Slot 0 issued.  If slot 1 issued too (both ports fired
+                // this cycle), both slots drain; otherwise slot 1 shifts
+                // into slot 0.
                 if (IXU0_valid) begin
-                    q_valid[0] <= q_valid[1];
-                    q_data[0]  <= q_data[1];
+                    q_valid[0] <= IXU1_valid ? 1'b0 : q_valid[1];
+                    q_data[0]  <= IXU1_valid ? '0    : cap1;
                     q_valid[1] <= 1'b0;
                 end
                 // Slot 1 issued in place (slot 0 still blocked).
-                if (IXU1_valid && !IXU0_valid) begin
+                else if (IXU1_valid) begin
                     q_valid[1] <= 1'b0;
                 end
+            end
+        end
+        if (!rst) begin
+            if (flush) begin
+                q_valid[0] <= 1'b0;
+                q_valid[1] <= 1'b0;
             end
         end
     end

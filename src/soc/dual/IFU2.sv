@@ -29,7 +29,8 @@ module IFU2 (
     output IFU_RFU_t IFU_RRU2_data0,
     output logic     IFU_RRU2_valid1,
     output IFU_RFU_t IFU_RRU2_data1,
-    input  logic     RRU2_IFU_ready
+    input  logic     RRU2_IFU_ready,
+    input  logic     RRU2_IFU_ready1
 );
 
     localparam int InstPerLine = 32;
@@ -100,7 +101,7 @@ module IFU2 (
     inst_cmp_t inst_cmp;
 
     always_comb begin : ram_req_comb
-        IFU_RAM_valid     = ICU_state == FILLING && !req_end;
+        IFU_RAM_valid     = !rst && ICU_state == FILLING && !req_end;
         IFU_RAM_data.addr = {ICU_top, ICU_tag, ICU_idx, req_off};
 `ifdef SIMU
         IFU_RAM_data.Commit     = '0;
@@ -126,6 +127,7 @@ module IFU2 (
         unique case (ICU_state)
             RUNNING: begin
                 req_off <= '0;
+                req_end <= 1'b0;
             end
             FILLING: begin
                 if (IFU_RAM_shake) begin
@@ -163,7 +165,7 @@ module IFU2 (
                         ICU_rawinst[{ICU_idx, rsp_off}] <= LSU_IFU_data.data;
 `endif
                     end
-                    if (IFU_RAM_shake) begin
+                    if (RAM_IFU_shake) begin
                         rsp_off <= rsp_off + 1'b1;
                         if (&rsp_off) begin
                             rsp_end <= 1'b1;
@@ -183,6 +185,7 @@ module IFU2 (
     logic hit;
 
     logic out_shake;
+    logic out_pair;
     PC_t  nxt_PC;
     PC_t  nxt_pair;
     logic pair_ok;
@@ -216,7 +219,9 @@ module IFU2 (
         flush = XIU_OUT_valid && XIU_OUT_data.flush_valid;
 
         nxt_PC  = ICU_inst_dec.NPC;
-        nxt_pair = nxt_PC + PC_t'(1);
+        // The pair advance follows the prediction of the last delivered
+        // instruction: port 1 may itself be a predicted-taken branch.
+        nxt_pair = ICU_inst_dec1.NPC;
         pair_ok = !PCU_off[OFF_L] &&
                   (nxt_PC == {PCU_top, PCU_tag, PCU_idx, PCU_off} + PC_t'(1));
 
@@ -236,6 +241,7 @@ module IFU2 (
         IFU_RRU2_data1.inst = ICU_inst_dec1.inst;
 
         out_shake = IFU_RRU2_valid0 && RRU2_IFU_ready;
+        out_pair  = out_shake && IFU_RRU2_valid1 && RRU2_IFU_ready1;
 
 `ifdef SIMU
         IFU_RRU2_data0.Commit      = '0;
@@ -248,7 +254,7 @@ module IFU2 (
         IFU_RRU2_data1.Commit.cntr = PCU_cntr + 1'b1;
         IFU_RRU2_data1.Commit.PC   = pc_ext({PCU_top, PCU_tag, PCU_idx, PCU_off} + PC_t'(1));
         IFU_RRU2_data1.Commit.inst = ICU_rawinst[{PCU_idx, PCU_off} + 1'b1];
-        IFU_RRU2_data1.Commit.NPC  = pc_ext(nxt_PC + PC_t'(1));
+        IFU_RRU2_data1.Commit.NPC  = pc_ext(ICU_inst_dec1.NPC);
 `endif
     end
 
@@ -271,8 +277,7 @@ module IFU2 (
             PCU_cntr <= XIU_OUT_data.Commit.cntr;
 `endif
         end
-        else if (out_shake) begin
-            if (pair_ok) begin
+        else if (out_pair) begin
                 PCU_top <= nxt_pair[TOP_H:TOP_L];
                 PCU_tag <= nxt_pair[TAG_H:TAG_L];
                 PCU_idx <= nxt_pair[IDX_H:IDX_L];
@@ -280,8 +285,8 @@ module IFU2 (
 `ifdef SIMU
                 PCU_cntr <= PCU_cntr + 2'd2;
 `endif
-            end
-            else begin
+        end
+        else if (out_shake) begin
                 PCU_top <= nxt_PC[TOP_H:TOP_L];
                 PCU_tag <= nxt_PC[TAG_H:TAG_L];
                 PCU_idx <= nxt_PC[IDX_H:IDX_L];
@@ -289,7 +294,6 @@ module IFU2 (
 `ifdef SIMU
                 PCU_cntr <= PCU_cntr + 1'b1;
 `endif
-            end
         end
     end
 

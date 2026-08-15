@@ -33,7 +33,12 @@ module RFU2 (
     input  logic WBU0_valid,
     input  WBU_t WBU0_data,
     input  logic WBU1_valid,
-    input  WBU_t WBU1_data
+    input  WBU_t WBU1_data,
+
+    // Rollback repair: the squashed partner of a taken branch had its
+    // destination toggle flipped at rename; un-flip it here.
+    input  logic RAU_restore_valid,
+    input  pgr_t RAU_restore_prd
 );
 
     // Physical register file: four replicated banks for the read ports.
@@ -69,7 +74,9 @@ module RFU2 (
     logic  state_flip0, state_flip1;
 
     // Which bank feeds which source read (round-robin fixed mapping).
-    function automatic Rsrc_t read_src(input pgr_t prs, input int bank);
+    function automatic Rsrc_t read_src(input pgr_t prs, input int bank,
+                                       input pgr_t prd_new,
+                                       input byp_t owner_new);
         Rsrc_t r;
         r = '0;
         r.prs   = prs;
@@ -82,6 +89,11 @@ module RFU2 (
             else if (WBU1_valid && WBU1_data.prd == prs) begin
                 r.rdata = WBU1_data.wdata;
             end
+            else if (prs == prd_new) begin
+                // Same-cycle renamed destination: its value does not exist
+                // yet, so park the operand on the new owner's bypass.
+                r.byp = owner_new;
+            end
             else if (RFU_state[prs] != WBU_state[prs]) begin
                 r.byp = RFU_owner[prs];
             end
@@ -92,12 +104,19 @@ module RFU2 (
     // Packet assembly.
     RFU_XIU_t pkt0, pkt1;
     logic     rd_ready0, rd_ready1;
+    byp_t     owner0_new;
 
     always_comb begin
-        src_00 = read_src(RAU_RFU_data0.prs1, 0);
-        src_01 = read_src(RAU_RFU_data0.prs2, 1);
-        src_10 = read_src(RAU_RFU_data1.prs1, 2);
-        src_11 = read_src(RAU_RFU_data1.prs2, 3);
+        owner0_new = RAU_RFU_data0.Fu == FuBju ? BypAlu :
+                     byp_t'(RAU_RFU_data0.Fu);
+        src_00 = read_src(RAU_RFU_data0.prs1, 0,
+                          RAU_RFU_data0.prd, owner0_new);
+        src_01 = read_src(RAU_RFU_data0.prs2, 1,
+                          RAU_RFU_data0.prd, owner0_new);
+        src_10 = read_src(RAU_RFU_data1.prs1, 2,
+                          RAU_RFU_data0.prd, owner0_new);
+        src_11 = read_src(RAU_RFU_data1.prs2, 3,
+                          RAU_RFU_data0.prd, owner0_new);
 
         // A destination is ready for reuse when the previous owner has
         // written back (the toggle pair matches).
@@ -184,51 +203,31 @@ module RFU2 (
             end
         endcase
 
-        RFU_RAU_ready = BPU_RFU_ready;
+        // The rename only proceeds when the destinations are reusable
+        // (their previous owners have written back) and the BPU has room.
+        RFU_RAU_ready = BPU_RFU_ready && rd_ready0 && rd_ready1;
     end
 
-    //-----------------------------------------------------------------
-    // Single-register stage feeding the BPU slots (keeps the comb input
-    // short): the two packets register one cycle.
-    //-----------------------------------------------------------------
-    logic reg0_valid, reg1_valid;
-    RFU_XIU_t reg0, reg1;
-    logic reg0_rd_ready, reg1_rd_ready;
-
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            reg0_valid <= 1'b0;
-            reg1_valid <= 1'b0;
-        end
-        else if (BPU_RFU_ready) begin
-            reg0_valid <= RAU_RFU_valid0;
-            reg0       <= pkt0;
-            reg0_rd_ready <= rd_ready0;
-            reg1_valid <= RAU_RFU_valid1;
-            reg1       <= pkt1;
-            reg1_rd_ready <= rd_ready1;
-        end
-    end
-
-    // Outputs (the BPU slots' raw packets; the BPU2 adds its own issue
-    // slots and bypass resolution).
-    assign RFU_BPU_valid0 = reg0_valid;
-    assign RFU_BPU_data0  = reg0;
-    assign RFU_BPU_valid1 = reg1_valid;
-    assign RFU_BPU_data1  = reg1;
+    // Comb-through to the BPU slots: the rename already gates its valid
+    // with RFU_RAU_ready, so the same-cycle acceptance and capture align
+    // without a staging register (the BPU's own queue is the stage).
+    assign RFU_BPU_valid0 = RAU_RFU_valid0;
+    assign RFU_BPU_data0  = pkt0;
+    assign RFU_BPU_valid1 = RAU_RFU_valid1;
+    assign RFU_BPU_data1  = pkt1;
 
     //-----------------------------------------------------------------
     // Array updates: renames set the owner + flip RFU_state; writebacks
     // write the PRF banks and flip WBU_state.
     //-----------------------------------------------------------------
     always_comb begin
-        wen0  = RAU_RFU_valid0 && BPU_RFU_ready && (RAU_RFU_data0.prd != 0);
+        wen0  = RAU_RFU_valid0 && RFU_RAU_ready && (RAU_RFU_data0.prd != 0);
         waddr0 = RAU_RFU_data0.prd;
         owner0 = RAU_RFU_data0.Fu == FuBju ? BypAlu :
                  byp_t'(RAU_RFU_data0.Fu);
         state_flip0 = 1'b1;
 
-        wen1  = RAU_RFU_valid1 && BPU_RFU_ready && (RAU_RFU_data1.prd != 0);
+        wen1  = RAU_RFU_valid1 && RFU_RAU_ready && (RAU_RFU_data1.prd != 0);
         waddr1 = RAU_RFU_data1.prd;
         owner1 = RAU_RFU_data1.Fu == FuBju ? BypAlu :
                  byp_t'(RAU_RFU_data1.Fu);
@@ -251,6 +250,9 @@ module RFU2 (
             if (wen1) begin
                 RFU_state[waddr1] <= ~RFU_state[waddr1];
                 RFU_owner[waddr1] <= owner1;
+            end
+            if (RAU_restore_valid) begin
+                RFU_state[RAU_restore_prd] <= ~RFU_state[RAU_restore_prd];
             end
 
             if (WBU0_valid && WBU0_data.prd != 0) begin

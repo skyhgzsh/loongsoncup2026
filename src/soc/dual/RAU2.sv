@@ -9,16 +9,16 @@ import BUS::*;
 // Dual-issue rename unit.
 //
 // Two instructions rename in program order per accepted cycle.  Port 0's
-// destination is visible to port 1's source reads in the same cycle.  The
-// RAT is register based (4 reads, 2 writes).
+// destination is visible to port 1's source reads in the same cycle.
+// The RAT is register based (4 reads, 2 writes).
 //
-// Rollback: every RAT overwrite pushes (ard, old_prd) onto a 16-deep undo
-// FIFO.  A BJU rename records a checkpoint (undo watermark + FLT head).
-// On flush, the checkpoint is restored by popping two undo entries per
-// cycle: each pop writes RAT[ard] back to old_prd and re-inserts the
-// just-freed physical register at the FLT head.  Legitimate writeback
-// pushes at the FLT tail are untouched.  Two checkpoints cover two
-// in-flight branches.
+// Rollback: the comb-through BPU2 queue accepts a pair only when its slot 0
+// is empty, so from the moment a branch is renamed no younger instruction
+// can rename until that branch issues.  The only younger rename a taken
+// branch ever has to undo is therefore its own port-1 partner, captured in
+// a single-entry undo register at branch rename time.  On a taken branch
+// that entry restores RAT[ard], returns the physical register to the free
+// list and tells RFU2 to un-flip the destination's readiness toggle.
 module RAU2 (
     input logic clk,
     input logic rst,
@@ -28,6 +28,7 @@ module RAU2 (
     input  logic     IFU_RRU2_valid1,
     input  IFU_RFU_t IFU_RRU2_data1,
     output logic     RRU2_IFU_ready,
+    output logic     RRU2_IFU_ready1,
 
     output logic     RAU_RFU_valid0,
     output RAU_RFU_t RAU_RFU_data0,
@@ -40,7 +41,10 @@ module RAU2 (
 
     input  logic     flush_req,       // a BJU flushed (taken)
     input  logic     branch_retired,  // a BJU resolved without a flush
-    output logic     flush_busy
+    output logic     flush_busy,
+
+    output logic     RAU_restore_valid,
+    output pgr_t     RAU_restore_prd
 `ifdef SIMU
     , output pgr_t   RAT_probe [32]
 `endif
@@ -54,56 +58,25 @@ module RAU2 (
     // RAT registers.
     pgr_t RAT [32];
 
-    // Undo FIFO of overwritten RAT entries.
-    logic [4:0] undo_ard [16];
-    pgr_t       undo_prd [16];
-    logic [4:0] undo_wp;
-
-    // Two-deep ordered list of in-flight branch checkpoints: [0] is the
-    // oldest.  In-order issue resolves the oldest first, so a flush always
-    // restores slot 0 and squashes everything (all younger branches die
-    // with it); a not-taken retire discards slot 0 and shifts slot 1 down.
-    logic       cp_valid [2];
-    logic [4:0] cp_wp [2];
-    logic [FLT_W-1:0] cp_head [2];
-    logic       bju_inflight2;
-
     // Free list.
     pgr_t FLT_q [FLT_CNT];
     logic [FLT_W-1:0] flt_head;
     logic [FLT_W-1:0] flt_tail;
-    logic       flt_may_full;
+    logic [FLT_W:0]   flt_free;
 
-    logic flt_empty;
-    logic flt_full;
+    // Single-entry undo for the youngest rename behind the in-flight
+    // branch (always the branch's own port-1 partner, see header).
+    logic bju_undo_valid;
+    agr_t bju_undo_ard;
+    pgr_t bju_undo_prd;
+    pgr_t bju_undo_old;
 
     pgr_t prs1_0_v, prs2_0_v, prs1_1_v, prs2_1_v;
     pgr_t prd_0_v, prd_1_v, old_wd_0, old_wd_1;
     logic accept0, accept1;
-    logic flt_need2;
+    logic need2, same_rd;
 
-    // Restore state machine.
-    logic       restore_active;
-    logic [4:0] restore_wp;      // watermark target
-    logic [FLT_W-1:0] restore_head;    // FLT head target
-    logic [1:0] pop_nxt;
-
-    // Comb decode of the two newest undo entries for the restore.
-    logic [4:0] undo_ard_a;
-    pgr_t       undo_prd_a;
-    logic [4:0] undo_ard_b;
-    pgr_t       undo_prd_b;
-    pgr_t       free_a;
-    pgr_t       free_b;
-
-    always_comb begin
-        undo_ard_a = undo_ard[undo_wp - 1];
-        undo_prd_a = undo_prd[undo_wp - 1];
-        undo_ard_b = undo_ard[undo_wp - 2];
-        undo_prd_b = undo_prd[undo_wp - 2];
-        free_a = RAT[undo_ard_a];
-        free_b = (undo_ard_b == undo_ard_a) ? undo_prd_a : RAT[undo_ard_b];
-    end
+    logic signed [FLT_W+1:0] flt_delta;
 
     function automatic logic [FLT_W-1:0] flt_incr(input logic [FLT_W-1:0] v);
         flt_incr = (v == FLT_CNT[FLT_W-1:0] - 1) ? '0 : v + 1'b1;
@@ -131,22 +104,21 @@ module RAU2 (
         prd_0_v  = |rd_0 ? FLT_q[flt_head] : '0;
         prd_1_v  = |rd_1 ? FLT_q[(|rd_0 ? flt_incr(flt_head) : flt_head)] : '0;
         old_wd_0 = RAT[rd_0];
-        old_wd_1 = (|rd_0 && rd_1 == rd_0) ? prd_0_v : RAT[rd_1];
+        old_wd_1 = RAT[rd_1];
 
         // Same-cycle propagation into port 1's sources.
         if (|rd_0 && rs1_1 == rd_0) prs1_1_v = prd_0_v;
         if (|rd_0 && rs2_1 == rd_0) prs2_1_v = prd_0_v;
 
-        flt_empty = (flt_head == flt_tail) && !flt_may_full;
-        flt_full  = (flt_head == flt_tail) && flt_may_full;
-        flt_need2 = |rd_0 && |rd_1;
+        need2   = |rd_0 && |rd_1;
+        same_rd = |rd_0 && rd_1 == rd_0;
 
-        accept0 = IFU_RRU2_valid0 && !flush_req && !restore_active &&
-                  !bju_inflight2 &&
-                  !flt_empty && RFU_RAU_ready;
+        accept0 = IFU_RRU2_valid0 && !flush_req && !bju_undo_valid &&
+                  (flt_free >= 1) && RFU_RAU_ready;
         accept1 = accept0 && IFU_RRU2_valid1 && RFU_RAU_ready &&
-                  (!flt_need2 || !flt_full);
-        RRU2_IFU_ready = accept0;
+                  !same_rd && (!need2 || flt_free >= 2);
+        RRU2_IFU_ready  = accept0;
+        RRU2_IFU_ready1 = accept1;
     end
 
     always_comb begin
@@ -189,109 +161,68 @@ module RAU2 (
     end
 
     always_comb begin
-        if (restore_active) begin
-            if (undo_wp - restore_wp >= 2) pop_nxt = 2'd2;
-            else if (undo_wp > restore_wp)    pop_nxt = 2'd1;
-            else                               pop_nxt = 2'd0;
+        RAU_restore_valid = flush_req && bju_undo_valid;
+        RAU_restore_prd   = bju_undo_prd;
+        flush_busy        = RAU_restore_valid;
+
+        flt_delta = 0;
+        if (flush_req && bju_undo_valid) flt_delta = flt_delta + 1;
+        if (accept0) begin
+            if (|rd_0)              flt_delta = flt_delta - 1;
+            if (accept1 && |rd_1)   flt_delta = flt_delta - 1;
         end
-        else begin
-            pop_nxt = 2'd0;
-        end
-        flush_busy = restore_active;
+        if (WBU_RAU_valid && WBU_RAU_old != 0) flt_delta = flt_delta + 1;
     end
 
     always_ff @(posedge clk) begin
         if (rst) begin
             for (int i = 0; i < 32; i++) RAT[i] <= pgr_t'(i);
-            for (int i = 0; i < 16; i++) begin
-                undo_ard[i] <= '0;
-                undo_prd[i] <= '0;
-            end
-            undo_wp <= '0;
-            cp_valid[0] <= 1'b0;
-            cp_valid[1] <= 1'b0;
-            bju_inflight2 <= 1'b0;
             for (int i = 0; i < FLT_CNT; i++) FLT_q[i] <= pgr_t'(ARCH_GPR_CNT + i);
             flt_head <= '0;
             flt_tail <= '0;
-            flt_may_full <= 1'b1;   // FLT starts full (16 free registers)
-            restore_active <= 1'b0;
-            restore_wp <= '0;
-            restore_head <= '0;
+            flt_free <= FLT_CNT[FLT_W:0];
+            bju_undo_valid <= 1'b0;
+            bju_undo_ard   <= '0;
+            bju_undo_prd   <= '0;
+            bju_undo_old   <= '0;
         end
         else begin
-            //------------------ restore (rollback) -------------------
-            if (restore_active) begin
-                if (pop_nxt >= 2'd1) begin
-                    undo_wp <= undo_wp - 1;
-                    RAT[undo_ard_a] <= undo_prd_a;
-                    FLT_q[flt_decr(flt_head)] <= free_a;
-                    flt_head <= flt_decr(flt_head);
-                end
-                if (pop_nxt == 2'd2) begin
-                    undo_wp <= undo_wp - 2;
-                    RAT[undo_ard_b] <= undo_prd_b;
-                    FLT_q[flt_decr(flt_decr(flt_head))] <= free_b;
-                    flt_head <= flt_decr(flt_decr(flt_head));
-                end
-                if (pop_nxt == 0) restore_active <= 1'b0;
+            //------------------ rollback (taken branch) ------------------
+            if (flush_req && bju_undo_valid) begin
+                RAT[bju_undo_ard] <= bju_undo_old;
+                FLT_q[flt_decr(flt_head)] <= bju_undo_prd;
+                flt_head <= flt_decr(flt_head);
+                bju_undo_valid <= 1'b0;
             end
-            else if (flush_req && cp_valid[0]) begin
-                restore_active <= 1'b1;
-                restore_wp     <= cp_wp[0];
-                restore_head   <= cp_head[0];
-                cp_valid[0]    <= 1'b0;
-                cp_valid[1]    <= 1'b0;
-                bju_inflight2  <= 1'b0;
-            end
-            else if (branch_retired) begin
-                // Not taken: discard the oldest checkpoint; slot 1 (if any)
-                // becomes the new oldest.  Its undo entries stand.
-                cp_valid[0]    <= cp_valid[1];
-                cp_wp[0]       <= cp_wp[1];
-                cp_head[0]     <= cp_head[1];
-                cp_valid[1]    <= 1'b0;
-                bju_inflight2  <= cp_valid[1];
+            else if (flush_req || branch_retired) begin
+                bju_undo_valid <= 1'b0;
             end
 
             //---------------------- rename ---------------------------
             if (accept0) begin
                 if (|rd_0) begin
-                    undo_ard[undo_wp] <= rd_0;
-                    undo_prd[undo_wp] <= old_wd_0;
-                    undo_wp <= undo_wp + 1;
                     RAT[rd_0] <= prd_0_v;
-                end
-                if (op0.Fu == FuBju) begin
-                    if (!cp_valid[0]) begin
-                        cp_valid[0] <= 1'b1;
-                        cp_wp[0]    <= undo_wp + (|rd_0 ? 1 : 0);
-                        cp_head[0]  <= flt_head;
-                    end
-                    else begin
-                        cp_valid[1] <= 1'b1;
-                        cp_wp[1]    <= undo_wp + (|rd_0 ? 1 : 0);
-                        cp_head[1]  <= flt_head;
-                    end
-                    bju_inflight2 <= cp_valid[0] ? 1'b1 : cp_valid[1];
+                    flt_head <= flt_incr(flt_head);
                 end
                 if (accept1 && |rd_1) begin
-                    undo_ard[undo_wp + (|rd_0 ? 1 : 0)] <= rd_1;
-                    undo_prd[undo_wp + (|rd_0 ? 1 : 0)] <= old_wd_1;
-                    undo_wp <= undo_wp + (|rd_0 ? 2 : 1);
                     RAT[rd_1] <= prd_1_v;
+                    flt_head <= flt_incr(flt_incr(flt_head));
                 end
-                if (|rd_0) flt_head <= flt_incr(flt_head);
-                if (accept1 && |rd_1) flt_head <= flt_incr(flt_incr(flt_head));
-                flt_may_full <= flt_may_full && !(|rd_0 || (accept1 && |rd_1));
+                if (op0.Fu == FuBju) begin
+                    bju_undo_valid <= accept1 && |rd_1;
+                    bju_undo_ard   <= rd_1;
+                    bju_undo_prd   <= prd_1_v;
+                    bju_undo_old   <= old_wd_1;
+                end
             end
 
             //--------------------- writeback -------------------------
             if (WBU_RAU_valid && WBU_RAU_old != 0) begin
                 FLT_q[flt_tail] <= WBU_RAU_old;
                 flt_tail <= flt_incr(flt_tail);
-                flt_may_full <= 1'b1;
             end
+
+            flt_free <= flt_free + flt_delta;
         end
     end
 
