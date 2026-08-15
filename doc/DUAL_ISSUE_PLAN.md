@@ -89,3 +89,27 @@
 - crypto：并行对较少，预估中性或小幅为正。
 - 时序风险集中在双 WBU 写回与 BPU 对缓冲的握手；每步都回到
   `make -C sim lint` + fib + 四 workload 后再提交。
+
+## 6. step-2 接口细化（RAU 双改名）
+
+IFU 输出改为 `IFU_RRU_valid[1:0]` / `IFU_RRU_data[1:0]` /
+`RRU_IFU_ready[1:0]`，发射规则：
+
+- `pref_valid` 时：lane0=预取字，lane1=0；接受后 `PCU += 1`。
+- 偶数 `PCU_off` 且预测顺序且 ready[1]：lane0/lane1 同拍发射，
+  `PCU += 2`、`cntr += 2`；ready[1]=0 时 lane0 发射、lane1 进 `pref`。
+- 奇数或分支：仅 lane0，`PCU += 1`。
+- flush 清 `pref`；IFU 的 reg/skd 输出缓冲先退化为 lane0-only 直通，
+  由 RRU 的 pair 缓冲承担反压，后续再恢复双宽 elastic。
+
+RAU pair 改名：
+
+- RAT 4 读口（lane0/lane1 各 rs1/rs2）；FLT 连续出队 2 个 prd。
+- 降级条件：任一 lane 的 `ard` 非零且两 lane 相同（WAW），或 lane1 的
+  源寄存器等于 lane0 的 `ard`（RAW，首版不做槽间转发）时，只改 lane0，
+  `RRU_IFU_ready[1]=0`。
+- 两个 `rd_ready` 都必须成立才接受 pair。
+- pair 映射到现有 RFU 缓冲：lane0→`reg_RFU_BPU`、lane1→
+  `skd_RFU_BPU`；RFU/BPU 先按单发射消费，顺序天然保持。
+- flush 回卷时 RAU_SKD/RAU_REG 与 RFU_SKD/RFU_REG 按 lane0、lane1
+  顺序依次归还 RAT/FLT（pair 的两个条目恰好落在相邻回卷状态）。
