@@ -259,3 +259,44 @@
     - drop_pop：增加 `!rsp_valid_q && !rsp_valid_q2` 顺序门控。
     后续任何改变命中率/响应时序的优化，必须先合并这两处修复并重新
     做 0.05MHz 细扫。
+
+## 双发射 v2（重建，src/soc/dual/）
+
+- 意图：单发射 43.89M 拍已被证明到不了 199ms（43.89M/193MHz≈232ms），
+  按 GOAL 建议 2.2/3.2/4 重建双发射 v2（undo+checkpoint 回滚、双 WBU、
+  严格两槽保序），预算 ~35M 拍 @193MHz ≈ 186ms。设计见
+  `doc/DUALISSUE2.md`。
+
+- 分析：活动 RTL 不受影响（dual 文件不在 filelist）；fib 先跑通，再接
+  supervisor 四项测量周期；时序用合法 flow 扫 192.3~196。
+
+- 实践（本迭代）：
+  1. IFU2 refill：`rsp_off` 误用请求握手推进，导致填充错位；改由
+     响应握手（`RAM_IFU_shake`）推进。
+  2. BPU2：双口同拍发射时 q1 被复制进 q0 造成重复发射；shift 修正。
+  3. RFU2：同拍改名目的寄存器在状态翻转前被读成 ready；`read_src`
+     增加同拍目的 prd 检查，标成 bypass 等待。
+  4. IFU2 双字预取：PC 推进改用后发射指令自己的 NPC（port1 分支）。
+  5. RAU2 回滚：16 深 undo FIFO 指针不回绕且 restore 与 writeback 在
+     free-list 单空位时冲撞 → 改为单条 undo + tail 推入 + 显式
+     `flt_free` 计数；修复 port0 无 rd 时 head 多走一格的计数失配。
+  6. 每槽填充（BPU2 `BPU_RFU_ready = !q0 || !q1`）：q0 阻塞时 q1 仍可
+     接收并发射独立 ALU；回滚目标改由 `q0_branch` 捕获最新年轻改名。
+  7. store 提前发射：BPU2 对 LSU 只要求地址就绪，LSU 内部按既有
+     bypass 解决 store data；LSU 的 ALU bypass 视口合并 alu0/alu1。
+  8. 同寄存器 pair：rd0==rd1 时分配两个独立 prd，old_wd1=prd0。
+
+- 功能：fib、stream、mixed、matrix、crypto 全部通过。
+- 性能（CPU2 双发射 vs 单发射基线 43,892,461）：
+
+  | workload | 基线 | CPU2 | 差异 |
+  |----------|-----------|-----------|--------|
+  | stream   | 4,719,960 | 4,719,647 | -313 |
+  | mixed    | 427,585   | 435,093   | +7,508 |
+  | matrix   | 7,286,045 | 7,865,669 | +579,624 |
+  | crypto   | 31,458,871| 33,555,700| +2,096,829 |
+
+- 结论：每槽填充 + store 提前发射把 stream 拉平、mixed 接近；matrix/
+  crypto 仍比单发射差 8%/7%。双发射的串行链没有变短，重叠收益被浅队列、
+  单 LSU 口与 store→load 同址串行抵消。下一轮继续量化 crypto 循环的
+  发射/阻塞分布，逐项消除双发射开销（IPC 统计已加）。

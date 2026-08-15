@@ -21,13 +21,15 @@ module RFU2 (
     input  RAU_RFU_t RAU_RFU_data0,
     input  logic     RAU_RFU_valid1,
     input  RAU_RFU_t RAU_RFU_data1,
-    output logic     RFU_RAU_ready,
+    output logic     RFU_RAU_ready0,
+    output logic     RFU_RAU_ready1,
 
     output logic     RFU_BPU_valid0,
     output RFU_XIU_t RFU_BPU_data0,
     output logic     RFU_BPU_valid1,
     output RFU_XIU_t RFU_BPU_data1,
     input  logic     BPU_RFU_ready,
+    input  logic     BPU_RFU_ready1,
 
     // Dual writeback ports: each is (valid, prd, old_wd, data).
     input  logic WBU0_valid,
@@ -203,9 +205,10 @@ module RFU2 (
             end
         endcase
 
-        // The rename only proceeds when the destinations are reusable
-        // (their previous owners have written back) and the BPU has room.
-        RFU_RAU_ready = BPU_RFU_ready && rd_ready0 && rd_ready1;
+        // Port 0 proceeds whenever its destination is reusable and any BPU
+        // slot is free; port 1 needs a whole free pair (slot 0 free).
+        RFU_RAU_ready0 = BPU_RFU_ready  && rd_ready0;
+        RFU_RAU_ready1 = BPU_RFU_ready1 && rd_ready1;
     end
 
     // Comb-through to the BPU slots: the rename already gates its valid
@@ -221,13 +224,13 @@ module RFU2 (
     // write the PRF banks and flip WBU_state.
     //-----------------------------------------------------------------
     always_comb begin
-        wen0  = RAU_RFU_valid0 && RFU_RAU_ready && (RAU_RFU_data0.prd != 0);
+        wen0  = RAU_RFU_valid0 && (RAU_RFU_data0.prd != 0);
         waddr0 = RAU_RFU_data0.prd;
         owner0 = RAU_RFU_data0.Fu == FuBju ? BypAlu :
                  byp_t'(RAU_RFU_data0.Fu);
         state_flip0 = 1'b1;
 
-        wen1  = RAU_RFU_valid1 && RFU_RAU_ready && (RAU_RFU_data1.prd != 0);
+        wen1  = RAU_RFU_valid1 && (RAU_RFU_data1.prd != 0);
         waddr1 = RAU_RFU_data1.prd;
         owner1 = RAU_RFU_data1.Fu == FuBju ? BypAlu :
                  byp_t'(RAU_RFU_data1.Fu);

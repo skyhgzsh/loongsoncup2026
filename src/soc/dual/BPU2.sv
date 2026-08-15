@@ -28,6 +28,8 @@ module BPU2 (
     input  logic     RFU_BPU_valid1,
     input  RFU_XIU_t RFU_BPU_data1,
     output logic     BPU_RFU_ready,
+    output logic     BPU_RFU_ready1,
+    output logic     q0_branch,
 
     output logic     IXU0_valid,
     output RFU_XIU_t IXU0_data,
@@ -86,8 +88,11 @@ module BPU2 (
         cap1.Rs1 = resolve_src(q_data[1].Rs1);
         cap1.Rs2 = resolve_src(q_data[1].Rs2);
 
-        cap0_ready = q_valid[0] &&
-                     cap0.Rs1.byp == BypRdy && cap0.Rs2.byp == BypRdy;
+        // A store needs only its address operand here: LSU latches the
+        // request and resolves the pending store data through its own
+        // writeback bypass, exactly like the single-issue fast path.
+        cap0_ready = q_valid[0] && cap0.Rs1.byp == BypRdy &&
+                     (q_data[0].Fu == FuLsu || cap0.Rs2.byp == BypRdy);
         cap1_ready = q_valid[1] &&
                      cap1.Rs1.byp == BypRdy && cap1.Rs2.byp == BypRdy;
 
@@ -102,9 +107,12 @@ module BPU2 (
                      !(q_valid[0] && q_data[0].Fu == FuBju);
         IXU1_data  = cap1;
 
-        // Accept a fresh pair whenever slot 0 is free (slot 1 is then free
-        // too, because the pair moves together).
-        BPU_RFU_ready = !q_valid[0];
+        // Accept at least one instruction whenever any slot is free.  A
+        // full pair fits only when slot 0 is free (slot 1 is then free
+        // too, because entries drain in order).
+        BPU_RFU_ready  = !q_valid[0] || !q_valid[1];
+        BPU_RFU_ready1 = !q_valid[0];
+        q0_branch      = q_valid[0] && q_data[0].Fu == FuBju;
     end
 
     always_ff @(posedge clk) begin
@@ -121,25 +129,41 @@ module BPU2 (
             q_data[1].Rs1 <= cap1.Rs1;
             q_data[1].Rs2 <= cap1.Rs2;
 
-            if (BPU_RFU_ready) begin
+            // Drain in program order, then refill the freed slots from the
+            // rename stream (port 0 enters the oldest free slot).
+            if (IXU0_valid && IXU1_valid) begin
                 q_valid[0] <= RFU_BPU_valid0;
                 q_data[0]  <= RFU_BPU_data0;
                 q_valid[1] <= RFU_BPU_valid1;
                 q_data[1]  <= RFU_BPU_data1;
             end
-            else begin
-                // Slot 0 issued.  If slot 1 issued too (both ports fired
-                // this cycle), both slots drain; otherwise slot 1 shifts
-                // into slot 0.
-                if (IXU0_valid) begin
-                    q_valid[0] <= IXU1_valid ? 1'b0 : q_valid[1];
-                    q_data[0]  <= IXU1_valid ? '0    : cap1;
-                    q_valid[1] <= 1'b0;
+            else if (IXU0_valid) begin
+                if (q_valid[1]) begin
+                    q_valid[0] <= 1'b1;
+                    q_data[0]  <= cap1;
+                    q_valid[1] <= RFU_BPU_valid0;
+                    q_data[1]  <= RFU_BPU_data0;
                 end
-                // Slot 1 issued in place (slot 0 still blocked).
-                else if (IXU1_valid) begin
-                    q_valid[1] <= 1'b0;
+                else begin
+                    q_valid[0] <= RFU_BPU_valid0;
+                    q_data[0]  <= RFU_BPU_data0;
+                    q_valid[1] <= RFU_BPU_valid1;
+                    q_data[1]  <= RFU_BPU_data1;
                 end
+            end
+            else if (IXU1_valid) begin
+                q_valid[1] <= RFU_BPU_valid0;
+                q_data[1]  <= RFU_BPU_data0;
+            end
+            else if (!q_valid[0]) begin
+                q_valid[0] <= RFU_BPU_valid0;
+                q_data[0]  <= RFU_BPU_data0;
+                q_valid[1] <= RFU_BPU_valid1;
+                q_data[1]  <= RFU_BPU_data1;
+            end
+            else if (!q_valid[1]) begin
+                q_valid[1] <= RFU_BPU_valid0;
+                q_data[1]  <= RFU_BPU_data0;
             end
         end
         if (!rst) begin

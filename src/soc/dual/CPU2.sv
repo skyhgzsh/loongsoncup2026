@@ -46,13 +46,16 @@ module CPU2 (
     RAU_RFU_t rau_rfu_data0;
     logic     rau_rfu_valid1;
     RAU_RFU_t rau_rfu_data1;
-    logic     rfu_rau_ready;
+    logic     rfu_rau_ready0;
+    logic     rfu_rau_ready1;
 
     logic     rfu_bpu_valid0;
     RFU_XIU_t rfu_bpu_data0;
     logic     rfu_bpu_valid1;
     RFU_XIU_t rfu_bpu_data1;
     logic     bpu_rfu_ready;
+    logic     bpu_rfu_ready1;
+    logic     bpu2_q0_branch;
 
     logic     ixu0_valid;
     RFU_XIU_t ixu0_data;
@@ -116,6 +119,10 @@ module CPU2 (
     logic merged_wbu_valid;
     WBU_t merged_wbu_data;
     logic wbu0_ready_any;
+    // Serialized view of the two ALU writebacks for LSU's store-data
+    // bypass (the single-issue LSU observes one ALU port).
+    logic lsu_alu_wbu_valid;
+    WBU_t lsu_alu_wbu_data;
 
     IFU2 u_IFU2 (
         .clk, .rst,
@@ -147,7 +154,9 @@ module CPU2 (
         .RAU_RFU_data0 (rau_rfu_data0),
         .RAU_RFU_valid1(rau_rfu_valid1),
         .RAU_RFU_data1 (rau_rfu_data1),
-        .RFU_RAU_ready(rfu_rau_ready),
+        .RFU_RAU_ready0(rfu_rau_ready0),
+        .RFU_RAU_ready1(rfu_rau_ready1),
+        .q0_branch(bpu2_q0_branch),
         .WBU_RAU_valid(merged_wbu_valid),
         .WBU_RAU_old(merged_wbu_data.old_wd),
         .flush_req(flush_req),
@@ -163,12 +172,14 @@ module CPU2 (
         .RAU_RFU_data0 (rau_rfu_data0),
         .RAU_RFU_valid1(rau_rfu_valid1),
         .RAU_RFU_data1 (rau_rfu_data1),
-        .RFU_RAU_ready(rfu_rau_ready),
+        .RFU_RAU_ready0(rfu_rau_ready0),
+        .RFU_RAU_ready1(rfu_rau_ready1),
         .RFU_BPU_valid0(rfu_bpu_valid0),
         .RFU_BPU_data0 (rfu_bpu_data0),
         .RFU_BPU_valid1(rfu_bpu_valid1),
         .RFU_BPU_data1 (rfu_bpu_data1),
         .BPU_RFU_ready(bpu_rfu_ready),
+        .BPU_RFU_ready1(bpu_rfu_ready1),
         .WBU0_valid(merged_wbu_valid),
         .WBU0_data (merged_wbu_data),
         .WBU1_valid(1'b0),
@@ -184,6 +195,8 @@ module CPU2 (
         .RFU_BPU_valid1(rfu_bpu_valid1),
         .RFU_BPU_data1 (rfu_bpu_data1),
         .BPU_RFU_ready(bpu_rfu_ready),
+        .BPU_RFU_ready1(bpu_rfu_ready1),
+        .q0_branch(bpu2_q0_branch),
         .IXU0_valid(ixu0_valid),
         .IXU0_data (ixu0_data),
         .IXU0_ready(ixu0_ready),
@@ -275,8 +288,8 @@ module CPU2 (
         .LSU_WBU_valid(lsu_wbu_valid),
         .LSU_WBU_data (lsu_wbu_data),
         .WBU_LSU_ready(wbu_lsu_ready),
-        .ALU_WBU_valid(alu0_wbu_valid),
-        .ALU_WBU_data (alu0_wbu_data),
+        .ALU_WBU_valid(lsu_alu_wbu_valid),
+        .ALU_WBU_data (lsu_alu_wbu_data),
         .MUL_WBU_valid(mul_wbu_valid),
         .MUL_WBU_data (mul_wbu_data),
         .lsu_req_valid(),
@@ -345,6 +358,8 @@ module CPU2 (
 
     // The RFU2 accepts one writeback every cycle (its single port).
     assign wbu0_ready_any = 1'b1;
+    assign lsu_alu_wbu_valid = alu0_wbu_valid || alu1_wbu_valid;
+    assign lsu_alu_wbu_data  = alu1_wbu_valid ? alu1_wbu_data : alu0_wbu_data;
 
     //-----------------------------------------------------------------
     // Flush plumbing.

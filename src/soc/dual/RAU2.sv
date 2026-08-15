@@ -34,7 +34,10 @@ module RAU2 (
     output RAU_RFU_t RAU_RFU_data0,
     output logic     RAU_RFU_valid1,
     output RAU_RFU_t RAU_RFU_data1,
-    input  logic     RFU_RAU_ready,
+    input  logic     RFU_RAU_ready0,
+    input  logic     RFU_RAU_ready1,
+
+    input  logic     q0_branch,       // a branch occupies BPU2 slot 0
 
     input  logic     WBU_RAU_valid,
     input  pgr_t     WBU_RAU_old,
@@ -74,16 +77,14 @@ module RAU2 (
     pgr_t prs1_0_v, prs2_0_v, prs1_1_v, prs2_1_v;
     pgr_t prd_0_v, prd_1_v, old_wd_0, old_wd_1;
     logic accept0, accept1;
-    logic need2, same_rd;
+    logic need2;
+    logic push_restore;
+    logic push_wb;
 
     logic signed [FLT_W+1:0] flt_delta;
 
     function automatic logic [FLT_W-1:0] flt_incr(input logic [FLT_W-1:0] v);
         flt_incr = (v == FLT_CNT[FLT_W-1:0] - 1) ? '0 : v + 1'b1;
-    endfunction
-
-    function automatic logic [FLT_W-1:0] flt_decr(input logic [FLT_W-1:0] v);
-        flt_decr = (v == '0) ? FLT_CNT[FLT_W-1:0] - 1 : v - 1'b1;
     endfunction
 
     always_comb begin
@@ -104,19 +105,21 @@ module RAU2 (
         prd_0_v  = |rd_0 ? FLT_q[flt_head] : '0;
         prd_1_v  = |rd_1 ? FLT_q[(|rd_0 ? flt_incr(flt_head) : flt_head)] : '0;
         old_wd_0 = RAT[rd_0];
-        old_wd_1 = RAT[rd_1];
+        // Port 1 writes the same architectural register as port 0: its old
+        // mapping is port 0's fresh allocation, so the two destinations get
+        // distinct physical registers and both writebacks stay well-formed.
+        old_wd_1 = (|rd_0 && rd_1 == rd_0) ? prd_0_v : RAT[rd_1];
 
         // Same-cycle propagation into port 1's sources.
         if (|rd_0 && rs1_1 == rd_0) prs1_1_v = prd_0_v;
         if (|rd_0 && rs2_1 == rd_0) prs2_1_v = prd_0_v;
 
         need2   = |rd_0 && |rd_1;
-        same_rd = |rd_0 && rd_1 == rd_0;
 
         accept0 = IFU_RRU2_valid0 && !flush_req && !bju_undo_valid &&
-                  (flt_free >= 1) && RFU_RAU_ready;
-        accept1 = accept0 && IFU_RRU2_valid1 && RFU_RAU_ready &&
-                  !same_rd && (!need2 || flt_free >= 2);
+                  (flt_free >= 1) && RFU_RAU_ready0;
+        accept1 = accept0 && IFU_RRU2_valid1 && RFU_RAU_ready1 &&
+                  (!need2 || flt_free >= 2);
         RRU2_IFU_ready  = accept0;
         RRU2_IFU_ready1 = accept1;
     end
@@ -165,13 +168,16 @@ module RAU2 (
         RAU_restore_prd   = bju_undo_prd;
         flush_busy        = RAU_restore_valid;
 
+        push_restore = flush_req && bju_undo_valid;
+        push_wb      = WBU_RAU_valid && WBU_RAU_old != 0;
+
         flt_delta = 0;
-        if (flush_req && bju_undo_valid) flt_delta = flt_delta + 1;
+        if (push_restore) flt_delta = flt_delta + 1;
         if (accept0) begin
             if (|rd_0)              flt_delta = flt_delta - 1;
             if (accept1 && |rd_1)   flt_delta = flt_delta - 1;
         end
-        if (WBU_RAU_valid && WBU_RAU_old != 0) flt_delta = flt_delta + 1;
+        if (push_wb) flt_delta = flt_delta + 1;
     end
 
     always_ff @(posedge clk) begin
@@ -190,8 +196,6 @@ module RAU2 (
             //------------------ rollback (taken branch) ------------------
             if (flush_req && bju_undo_valid) begin
                 RAT[bju_undo_ard] <= bju_undo_old;
-                FLT_q[flt_decr(flt_head)] <= bju_undo_prd;
-                flt_head <= flt_decr(flt_head);
                 bju_undo_valid <= 1'b0;
             end
             else if (flush_req || branch_retired) begin
@@ -202,13 +206,27 @@ module RAU2 (
             if (accept0) begin
                 if (|rd_0) begin
                     RAT[rd_0] <= prd_0_v;
-                    flt_head <= flt_incr(flt_head);
                 end
                 if (accept1 && |rd_1) begin
                     RAT[rd_1] <= prd_1_v;
+                end
+                if (|rd_0 && accept1 && |rd_1) begin
                     flt_head <= flt_incr(flt_incr(flt_head));
                 end
-                if (op0.Fu == FuBju) begin
+                else if (|rd_0 || (accept1 && |rd_1)) begin
+                    flt_head <= flt_incr(flt_head);
+                end
+                if (q0_branch) begin
+                    // A younger instruction renamed while a branch occupies
+                    // slot 0: it is the branch's rollback target.
+                    bju_undo_valid <= |rd_0;
+                    bju_undo_ard   <= rd_0;
+                    bju_undo_prd   <= prd_0_v;
+                    bju_undo_old   <= old_wd_0;
+                end
+                else if (op0.Fu == FuBju) begin
+                    // The branch itself just renamed; its pair partner is
+                    // the only younger rename.
                     bju_undo_valid <= accept1 && |rd_1;
                     bju_undo_ard   <= rd_1;
                     bju_undo_prd   <= prd_1_v;
@@ -216,9 +234,21 @@ module RAU2 (
                 end
             end
 
-            //--------------------- writeback -------------------------
-            if (WBU_RAU_valid && WBU_RAU_old != 0) begin
-                FLT_q[flt_tail] <= WBU_RAU_old;
+            //--------------------- free-list pushes ------------------
+            // The restored register and the writeback's old register both
+            // enter at the tail so a rollback push can never collide with
+            // a same-cycle writeback push.
+            if (push_restore) begin
+                FLT_q[flt_tail] <= bju_undo_prd;
+            end
+            if (push_wb) begin
+                FLT_q[push_restore ? flt_incr(flt_tail) : flt_tail]
+                    <= WBU_RAU_old;
+            end
+            if (push_restore && push_wb) begin
+                flt_tail <= flt_incr(flt_incr(flt_tail));
+            end
+            else if (push_restore || push_wb) begin
                 flt_tail <= flt_incr(flt_tail);
             end
 
