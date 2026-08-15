@@ -78,6 +78,7 @@ module supervisor2_tb;
     int unsigned timer_stop_cycle;
 
     longint unsigned iss0, iss1, stall_q0full, stall_front;
+    longint unsigned cache_hit, cache_miss;
     always @(posedge clk) begin
         if (!rst && timer_started && !timer_stopped) begin
             if (dut.u_BPU2.IXU0_valid) iss0++;
@@ -86,6 +87,8 @@ module supervisor2_tb;
                 stall_q0full++;
             if (dut.u_IFU2.IFU_RRU2_valid0 && !dut.u_RAU2.accept0)
                 stall_front++;
+            if (dut.u_LSU.u_EXT.u_EXT_CACHE.CACHE_LSU_valid) cache_hit++;
+            if (dut.u_LSU.u_EXT.u_EXT_CACHE.CACHE_MEM_valid) cache_miss++;
         end
     end
 
@@ -463,8 +466,8 @@ module supervisor2_tb;
 
         $display("[SIM] supervisor interval: %0d cycles (reset-to-stop %0d cycles, %0d TX bytes)",
                  timer_stop_cycle - timer_start_cycle, timer_stop_cycle, tx_byte_count);
-        $display("[IPC] issue0=%0d issue1=%0d q0_block=%0d front_stall=%0d",
-                 iss0, iss1, stall_q0full, stall_front);
+        $display("[IPC] issue0=%0d issue1=%0d q0_block=%0d front_stall=%0d cache_hit=%0d miss=%0d",
+                 iss0, iss1, stall_q0full, stall_front, cache_hit, cache_miss);
         @(negedge clk);
         $finish;
     end
