@@ -537,3 +537,182 @@ post-physopt WNS：191.5 **+0.046**、199 **0.000**（与基线同频点基本
 0.25ns，且 crypto 29.36M 周期无法靠直映 cache 优化。后续方向是继续修
 RRU RFU_state/LSU 请求 CE 这两条关键路径，或对 crypto 做独立的访存/
 发射优化。
+
+## 2026-08-15 晚：LSU WBU look-through 第二版（回退）
+
+在 `42c149e`（40,542,625 拍）上重试「WBU 缓冲空且 RRU 接受时，把当前
+组合响应直接直通 RRU」：
+
+```systemverilog
+wbu_look_through =
+    wbu_in_valid && !reg_wbu_valid && !skd_wbu_valid && WBU_LSU_ready;
+LSU_WBU_valid = reg_wbu_valid || wbu_look_through;
+LSU_WBU_data  = reg_wbu_valid ? reg_wbu_data : wbu_in_data;
+```
+
+周期收益与第一版同构、且精确等于 crypto 的 load 数：
+
+| workload | 42c149e | look-through | delta |
+|---|---:|---:|---:|
+| stream | 3,932,289 | 3,932,289 | 0 |
+| matrix | 6,835,618 | 6,625,858 | -209,760 |
+| mixed | 414,345 | 406,152 | -8,193 |
+| crypto | 29,360,373 | 27,263,222 | **-2,097,151** |
+| 合计 | 40,542,625 | **38,227,521** | -2,315,104 |
+
+38,227,521 拍若 190MHz 闭合约 206.2ms、187MHz 约 209.4ms，均可进
+210ms。但时序再次爆炸，最终 `timing_summary.rpt` 的 WNS：
+
+| freq MHz | 185 | 190 | 191.5 | 199 |
+|---|---:|---:|---:|---:|
+| WNS ns | -1.807 | -2.423 | -1.959 | -2.330 |
+
+190 最差路径：`BSE f_rdata[0][7] -> … -> XIU reg_WBU[wdata][30]`，
+数据路径 7.351ns（logic 2.352 + route 4.999）、14 级逻辑，需求
+5.263ns。响应组合链一旦越过 LSU 缓冲直达 RRU 操作数捕获，BSE 数据腿
+也被拉进关键路径。已回退；工作树回到 `42c149e`。
+
+两个供未来复用的实现细节：
+
+1. naive 直通会把同一条响应既组合直通、又在同拍锁进 `reg_wbu`，下一
+   拍重复写回一次（同 prd 同 data 幂等，但白占一拍 WBU 且语义可疑）；
+   干净的实现必须在 look-through 当拍跳过 reg 捕获，并只给「无更高
+   优先级响应并存」的 EXT miss 开放专用 fast-wire。
+2. 即使只保留 EXT miss 一条 fast-wire，也必须处理 ext_mem 与 bse 响应
+   同拍到达时的仲裁：ext_mem 在 LSU 合并处没有反压 ready（RAM 侧已按
+   cache 请求侧 ready 消费），naive 优先级 mux 会静默丢响应。
+
+## 2026-08-15 战役终盘：全部实验裁决总账
+
+按最终裁决把两个分支上尝试过的优化归类如下；数字均为当时实测。
+
+### A. 有效并保留
+
+1. RAM 读响应提前一拍组合直出：49.64M→46.75M 拍；188.5MHz WNS 变
+   -0.041，降频 182MHz 后 +0.024，净为正。
+2. RAM 两槽请求队列（hold0+hold1，写死双槽）：matrix 10.14M→9.69M→
+   8.78M。
+3. store rs2 原始响应直捕（raw load→store rs2 bypass）：stream
+   4.72M→3.93M（-16.7%，IPC=1.0），总量 -1.8%，落在关键路径之外。
+4. 4 项响应移位 FIFO：req_end 与响应接受解耦，打破 req_be_n 墙。
+5. 域译码 one-hot + dont_touch；XIU/RRU WBU skid CE 直通捕获。
+6. MUL 行为级 18×14 三并行 DSP + 末级加法 use_dsp="no"：修复上板算错，
+   MUL 退出最差路径。
+7. LSU store fast-path 注册化、store_fast 就绪直读 rs1_valid/bypass、
+   RRU_IXU_data max_fanout=12 复制、XDC MAX_FANOUT 12 on BPU byp
+   select、RAM IFU refill 注册化。
+8. issue-valid 链重构（数据寄存器常开，late issue 只门控 valid 位）：
+   周期不变，WNS -0.279→-0.246。
+9. 16 KiB sector cache（IDX_W=10）：matrix -9.5%；后由 4 KiB word cache
+   取代（matrix -8.7% 且时序略好）。
+10. 响应 FIFO 两槽 + registered rst_done + EXT IFU tie-off：周期中性，
+    WNS +0.073→+0.141。
+11. core pblock SLICE_X0Y55:SLICE_X45Y150：稳定 +0.03~0.10ns。
+12. BJU OpSub 重编码（Beq=011/Lnk=101/Jrl=111）：加法结果选择 16:1→
+    8:1，周期中性。
+13. EXT_CACHE 投机派发 + cancel/cancel2 SRAM 提前终止（当前 HEAD）：
+    matrix 7,063,618→6,835,618（-3.2%），总量 40,542,625，时序与基线
+    同频点基本一致。
+14. RRU 高扇出复制（rau_prd/prs1/prs2=4、rfu_lsu_valid=2）：功能周期
+    不变，布局噪声中最好单次 191.5MHz -0.034。
+
+### B. 周期有效但时序爆炸（回退）
+
+1. LSU WBU look-through 第一版：总量 46.07M，188.5MHz WNS -2.6。
+2. LSU WBU look-through 第二版：总量 38,227,521，185/190/191.5/199
+   WNS -1.807/-2.423/-1.959/-2.330。
+3. MUL 3→2 组合求和：47.136M 拍，WNS -1.531；预求和 -0.318；显式
+   DSP48E1 PREG=0 -0.210，均未闭合。
+4. 组合 tag→ready：matrix -3.1%，WNS ≈ -2.0。
+5. raw load→RRU 全消费者旁路：crypto -3.3%，WNS -1.705。
+6. MUL s2 消除：总量 41.73M（185.5MHz 即 230ms），WNS -1.43~-1.92。
+7. BPU 级删除（RFU→XIU 组合旁路）：周期 -0.1%，WNS +0.073→-1.285。
+8. RRU WBU 寄存器删除：WNS -0.430。
+9. LSU 响应缓冲移除 + RRU 本地影子：总量 -1.82%，185MHz+ 恶化 ~0.3ns。
+10. hold 派发前取消（20 位地址比较进派发门控）：matrix 6,616,738，
+    WNS -0.55~-0.81。
+11. LSU 1-entry store buffer：stream -8.3%，WNS +0.073→-0.599。
+12. 每域独立 LSU 槽：stream IPC 1.0，WNS -0.341~-0.865。
+13. 多入口 LSU 请求队列（旧版）：matrix -1.36M，WNS 越界；后由 RAM
+    两槽 hold 等价达成。
+14. 1 MiB BRAM cache 全家族（bit-plane/4-way/8-way + INITING +
+    posted-write 队列，9+ 次迭代）：周期最优 -4.73%（43,247,679），
+    WNS 从 -6.2 修到 -1.04；280 个 BRAM36 扰动所有基线路径，等效
+    <153MHz，低于 ~177MHz 盈亏点。
+15. 组合命中 abort：matrix 8,019,954→7,447,110 实为坏读伪影，修好后
+    回到基线，方向关闭。
+16. younger-first issue：总量 -0.01%，WNS -2.47（1246 违例端点）。
+
+### C. 周期有效但上板失败（回退）
+
+1. 两拍 fused MUL（b204b92）：sim 全过、189MHz WNS +0.057、crypto
+   30,408,946；真板 MATRIX/CRYPTONIGHT 均 WaitDone 超时挂死，回退到
+   三拍 MUL（7478df9 实测 248ms）。
+2. 行为级推断 2 拍 MUL（c8b5e02）：板上低 32 位算错。
+3. 手写 DSP48E1 OPMODE/PREG：仿真对、板上错（SIMU 行为级回退与硬件
+   不等价），由 18×14 行为级三 DSP 取代。
+
+### D. 性能倒退（回退）
+
+1. naive 128KB 直映写通 cache：crypto -16.8%，总量 +11%（48.4M→53.9M）。
+2. MSHR hit-under-miss cache：crypto -20%、matrix -7%，净负。
+3. 两级 EXU：crypto +9.4% 或 WNS -1.2~-1.8。
+4. BPU register-direct / 提前取 ALU 组合直出：crypto 33.56M→36.70M
+   （+9.4%）。
+5. 4 行 I-cache：stream +16.6%、matrix +4.8%。
+6. lookahead hold：matrix +656,640。
+7. 16-entry word cache：matrix +20.1%、mixed +5.8%、crypto +6.7%。
+8. 256 KiB cache：crypto +2.5%、总量 +0.3%；64 KiB IDX_W=12 因命中队列
+   撞 MUL/ADD/store 链而 matrix +180K。
+9. 1 MiB RESOLVE_AGE=1：总量 +2.2%。
+10. CPU2 双发射整机：stream 慢 2.17×、mixed 慢 1.59×。
+11. restricted dual-issue（BPU skid 作第二 ALU 通道）：1,048,576 次
+    双发射但周期完全不变，零收益。
+12. 简化 1 MiB cache（统一 FIFO 单拍 staging）：总量 +1.36%；store 直发
+    版 -1.43% 但 WNS -1.623，净负。
+
+### E. 功能错误/死锁（回退）
+
+1. ALU 旁路影子寄存器：背靠背 ALU 退化或 ready/valid 同拍丢结果。
+2. ALU 旁路 XIU 本地解析：CPU2 过、单发射 fib 失败（BypAlu 参与 BPU
+   捕获语义）。
+3. 统一 WBU（删 XIU 两级缓冲）：matrix 死锁。
+4. BPU 捕获两拍拆分：fib 过、matrix 死锁。
+5. ALU 数据 mux 移到 XIU / sideband src 标签 / byp_t 重编码：均 fib
+   失败（出处信息丢失或隐式映射破坏）。
+6. EXT-only slot + BSE/URT 组合直通：stream 死锁。
+7. 16-entry direct-mapped cache：matrix C[2] 结果损坏。
+8. carry-select SLT「差符号」版：正-负场景算错，改溢出安全恒等式才
+   修好（整体仍因时序回退）。
+9. 1 MiB cache 早期两版：rd_line 每拍重算假命中、tag 未覆盖整字
+   aliasing（已修，方向整体仍不可行）。
+
+### F. 时序中性/无净收益（回退）
+
+1. 32 位 carry-select 加法器：WNS -0.007→-0.436（另一记录 +0.073→
+   -0.234）。
+2. 各种 pblock（压缩/扩大/含 IFU/紧区）、LOC、keep_hierarchy、早期
+   MAX_FANOUT：均更差，只保留最终 core pblock。
+3. dont_touch on req_be_n：把寄存器挤出 OLOGIC，非法收益，移除。
+4. 移除 RAM 请求寄存器 iob="true"：pre-route +0.030、routed -0.333，
+   且改板级引脚时序。
+5. 移位器 3 级化 + LSU CE 复制、LSU 响应指针式双寄存器、RAU skid
+   删除：无净收益或更差。
+6. BJU link 并入 ALU 结果选择、BJU OpSub wildcard `?`：周期中性，
+   随后回退。
+7. Parallel head/live raw match、ExtRAM-only raw bus、per-FU issue
+   split：均比合并 bus 更差（-0.33~-0.39 vs -0.14~-0.20）。
+8. cache 4K→8K→16K 扩容：matrix 命中数和周期完全不变（4K 未饱和）。
+
+### 总结规律
+
+单发射 + 单 SRAM 通道下，凡是要省 crypto 的 load-to-use 一拍
+（look-through、raw bypass、s2 消除、2 拍 MUL），都要求把组合旁路放进
+BPU/RRU 操作数链，而该链本就贴着时序墙，普遍换回 1.2~2.6ns 恶化；
+凡是要省 stream/matrix 访存拍，都要加 store buffer/cache 逻辑，扰动
+本已贴墙的布局。唯一稳拿住的组合是：store rs2 直捕（stream IPC 1.0，
+在关键路径外）+ 4K word cache 的 SRAM 提前终止（matrix -3.2%，时序
+中性）。
+
+当前端点：`opt210` @ `42c149e`，40,542,625 拍；190.00MHz 估算
+≈218.4ms（213.4ms + 5ms UART 修正），未达 <210ms。
