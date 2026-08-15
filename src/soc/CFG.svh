@@ -57,7 +57,11 @@ package CFG;
 `ifdef FREQ
     localparam int CLK_FREQ = `FREQ;
 `else
-    localparam int CLK_FREQ = 179_600_000;
+    // Keep the no-`FREQ fallback in sync with the committed clk_boost XCI.
+    // The isolated build script (build_thinpad_fpga.sh) always overrides this
+    // with `FREQ; the standard run_vivado flow does not, so a stale value
+    // here silently skews the UART baud divider and RAM cycle count.
+    localparam int CLK_FREQ = 193_000_000;
 `endif
 
     // SRAM controller target frequency.

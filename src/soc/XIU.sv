@@ -95,11 +95,12 @@ module XIU (
         is_lsu = v.Fu == FuLsu;
         is_bju = v.Fu == FuBju;
 
-        // Stores may issue with rs2 (write data) not ready: LSU latches the
-        // ALU/MUL/LSU writeback that produces rs2 and only then starts the
-        // memory access.  The address (rs1) must still be ready.
+        // Every LSU operation needs only its address operand to issue.  A
+        // load never reads rs2, and a store's write data is latched later by
+        // LSU's own writeback bypass.  Requiring rs2 here would put the
+        // unused/looped-back operand compare on the issue->LSU-request path.
         lsu_store            = is_lsu && v.OpSub[2];
-        issue_operands_ready = lsu_store ? rs1_ready : operands_ready;
+        issue_operands_ready = is_lsu ? rs1_ready : operands_ready;
 
         imm_low = {{11{v.imm[20]}}, v.imm};
 

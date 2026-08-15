@@ -40,7 +40,21 @@ module RAM (
     output logic     RAM_XIU_ready,
     output logic     RAM_XIU_valid,
     output WBU_t     RAM_XIU_data,
-    input  logic     XIU_RAM_ready
+    output logic     RAM_XIU_canceled,
+    input  logic     XIU_RAM_ready,
+
+    // Cancel a not-yet-started XIU request.  The cache uses this to retract
+    // a speculative load that turned out to be a hit.  Requests already in
+    // the SRAM cycle complete normally and their response is dropped by the
+    // requester; a request still sitting in the hold buffer is marked
+    // dropped and emits a placeholder response in its original order slot
+    // so the requester's response FIFO stays aligned.
+    input  logic      XIU_RAM_cancel,
+    input  waddr_t    XIU_RAM_cancel_addr,
+    // Same-cycle retraction for a load whose hit was already known: no
+    // address compare is needed because it targets the request captured this
+    // cycle.
+    input  logic      XIU_RAM_cancel_same
 );
 
     localparam int RAM_CYC = (CLK_FREQ + RAM_FREQ - 1) / RAM_FREQ;
@@ -48,7 +62,12 @@ module RAM (
     typedef logic [CYC_W-1:0] cyc_t;
 
     logic req_state;
-    logic tmp_state;
+    // "Still working" indicator, registered one edge ahead of the SRAM
+    // cycle's last beat so the IOB control registers do not depend on the
+    // req_cyc compare.  req_busy is 1 during the early beats of a request
+    // and 0 in the final beat and in idle, i.e. it holds exactly the values
+    // the old combinational tmp_state presented each cycle.
+    logic req_busy;
     cyc_t req_cyc;
 
     (* iob = "true" *)
@@ -78,6 +97,7 @@ module RAM (
     // clock edge that would assert a phantom SRAM write.  Idle here.
     initial begin
         req_state  = 1'b0;
+        req_busy   = 1'b0;
         req_cyc    = '0;
         req_addr   = '0;
         req_wdata  = '0;
@@ -94,6 +114,7 @@ module RAM (
         req_Commit = '0;
 `endif
     end
+
 `endif
 
     logic         req_src;
@@ -102,6 +123,11 @@ module RAM (
     pgr_t         req_prd;
     pgr_t         req_old_wd;
     logic         req_end;
+    // Registered one SRAM cycle before the read data is presented.  The
+    // response select signals therefore leave a register on the edge the
+    // data arrives instead of being computed from req_cyc, keeping the
+    // SRAM-cycle compare off the long controller -> LSU/WBU path.
+    logic         rsp_valid_q;
 
 `ifdef SIMU
     Commit_t req_Commit;
@@ -130,9 +156,12 @@ module RAM (
     data_t    hold1_wdata;
     logic     hold_full;
     logic     hold_pop;
+    logic     drop_pop;
     logic     hold_push;
     logic     hold_direct;
     logic     ing_is_hold;
+    logic     hold_drop;
+    logic     hold1_drop;
 
     logic RAM_ing_ready;
     logic ing_RAM_shake;
@@ -156,14 +185,18 @@ module RAM (
         RAM_IFU_ready = !rst && (!reg_ifu_valid || ifu_pop);
 
         hold_full   = hold1_valid;
-        hold_pop    = !tmp_state && !reg_ifu_valid && hold_valid;
-        hold_direct = !tmp_state && !reg_ifu_valid && !hold_valid;
-        hold_push   = !rst && !reg_ifu_valid && !hold_full &&
-            XIU_RAM_valid && !hold_direct;
+        hold_pop    = !req_busy && !reg_ifu_valid && hold_valid && !hold_drop;
+        hold_direct = !req_busy && !reg_ifu_valid && !hold_valid;
+        // While an IFU refill is parked or the SRAM cycle is busy, incoming
+        // XIU requests queue in the two-entry hold buffer.  Keeping
+        // RAM_XIU_ready independent of reg_ifu_valid cuts the IFU->ready->
+        // cache->request chain off the controller CE paths.
+        hold_push   = !rst && !hold_full && XIU_RAM_valid && !hold_direct;
 
-        ing_is_hold = hold_valid && !reg_ifu_valid;
+        ing_is_hold = hold_valid && !reg_ifu_valid && !hold_drop;
 
-        ing_RAM_valid = reg_ifu_valid || ing_is_hold || (XIU_RAM_valid && !tmp_state);
+        ing_RAM_valid = reg_ifu_valid || ing_is_hold ||
+            (XIU_RAM_valid && !req_busy && !hold_valid);
         ing_RAM_oplsu = reg_ifu_valid ? LsuLdW :
             (ing_is_hold ? OpLsu_t'(hold_data.op) : OpLsu_t'(XIU_RAM_data.op));
         ing_RAM_addr = reg_ifu_valid ? reg_ifu_data.addr[ADDR_SUB_H:ADDR_SUB_L] :
@@ -180,12 +213,17 @@ module RAM (
         req_rsp_valid = req_state && req_cyc >= cyc_t'(RAM_CYC - 1) && !req_oplsu[2];
         req_end       = req_state && req_cyc >= cyc_t'(RAM_CYC - 1);
 
-        tmp_state = req_state && !req_end;
+        // A dropped hold entry emits its placeholder response at the point
+        // where it would normally have been dispatched, so response order is
+        // preserved.  Skip the cycle a real response also completes to keep
+        // the response FIFO to one push per edge.
+        drop_pop = !req_busy && !reg_ifu_valid && hold_valid && hold_drop &&
+                   !rsp_valid_q;
 
-        RAM_ing_ready = !rst && !tmp_state;
+        RAM_ing_ready = !rst && !req_busy;
         ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;
 
-        RAM_XIU_ready = !rst && !reg_ifu_valid && !hold_full;
+        RAM_XIU_ready = !rst && !hold_full;
 
         req_tdata = ram_data >> {req_shift, 3'b0};
         unique0 case (req_oplsu[1:0])
@@ -207,7 +245,9 @@ module RAM (
     always_ff @(posedge clk) begin
         if (rst) begin
             req_state  <= 1'b0;
+            req_busy   <= 1'b0;
             req_cyc    <= '0;
+            rsp_valid_q <= 1'b0;
             req_addr   <= '0;
             req_wdata  <= '0;
             req_ce_n   <= 1'b1;
@@ -224,7 +264,7 @@ module RAM (
 `endif
         end
         else begin
-            unique case (tmp_state)
+            unique case (req_busy)
                 0: begin  // idle
                     if (ing_RAM_shake) begin
                         req_state  <= 1;
@@ -257,6 +297,31 @@ module RAM (
                     end
                 end
             endcase
+
+            // req_busy tracks the controller's early beats: it rises with a
+            // dispatch and falls on the edge that enters the final SRAM
+            // beat (req_cyc == RAM_CYC - 2 for RAM_CYC >= 2).  This replaces
+            // the req_cyc >= RAM_CYC-1 compare that used to sit in the load
+            // enable of every IOB control register.
+            if (ing_RAM_shake) begin
+                req_busy <= 1'b1;
+            end
+            else begin
+                req_busy <= req_busy && (req_cyc != cyc_t'(RAM_CYC - 2));
+            end
+
+            // Arm the qualifier one edge before req_cyc reaches RAM_CYC-1.
+            // Clear it again in the response cycle itself (req_end) so it is
+            // high for exactly one cycle, and drop it whenever a fresh
+            // request is dispatched on this edge.  RAM_CYC >= 2 for the
+            // supported configurations.
+            if (ing_RAM_shake) begin
+                rsp_valid_q <= 1'b0;
+            end
+            else begin
+                rsp_valid_q <= req_state && !req_oplsu[2] && !req_end &&
+                               req_cyc >= cyc_t'(RAM_CYC - 2);
+            end
         end
     end
 
@@ -277,28 +342,36 @@ module RAM (
         if (rst) begin
             hold_valid <= 1'b0;
             hold1_valid <= 1'b0;
+            hold_drop  <= 1'b0;
+            hold1_drop <= 1'b0;
             hold_wdata  <= '0;
             hold1_wdata <= '0;
         end
         else begin
-            if (hold_pop) begin
+            if (hold_pop || drop_pop) begin
                 if (hold1_valid) begin
                     hold_valid  <= 1'b1;
                     hold_data   <= hold1_data;
                     hold_wdata  <= hold1_wdata;
+                    hold_drop   <= hold1_drop;
                     hold1_valid <= hold_push;
+                    hold1_drop  <= 1'b0;
                     if (hold_push) begin
-                        hold1_data <= XIU_RAM_data;
+                        hold1_data  <= XIU_RAM_data;
                         hold1_wdata <= XIU_RAM_data.data << {XIU_RAM_data.addr[1:0], 3'b0};
+                        hold1_drop  <= XIU_RAM_cancel_same && !XIU_RAM_data.op[2];
                     end
                 end
                 else begin
                     hold_valid  <= hold_push;
+                    hold_drop   <= 1'b0;
                     if (hold_push) begin
-                        hold_data <= XIU_RAM_data;
+                        hold_data  <= XIU_RAM_data;
                         hold_wdata <= XIU_RAM_data.data << {XIU_RAM_data.addr[1:0], 3'b0};
+                        hold_drop  <= XIU_RAM_cancel_same && !XIU_RAM_data.op[2];
                     end
                     hold1_valid <= 1'b0;
+                    hold1_drop  <= 1'b0;
                 end
             end
             else if (hold_push) begin
@@ -306,11 +379,37 @@ module RAM (
                     hold1_valid <= 1'b1;
                     hold1_data  <= XIU_RAM_data;
                     hold1_wdata <= XIU_RAM_data.data << {XIU_RAM_data.addr[1:0], 3'b0};
+                    hold1_drop  <= XIU_RAM_cancel_same && !XIU_RAM_data.op[2];
                 end
                 else begin
                     hold_valid <= 1'b1;
                     hold_data  <= XIU_RAM_data;
                     hold_wdata <= XIU_RAM_data.data << {XIU_RAM_data.addr[1:0], 3'b0};
+                    hold_drop  <= XIU_RAM_cancel_same && !XIU_RAM_data.op[2];
+                end
+            end
+
+            // Retract a request that is still queued.  A same-cycle cancel
+            // already marked the incoming capture above; this catches the
+            // one-cycle-later fresh-hit cancel by address match.  When hold0
+            // is being dispatched this edge, the match must target the entry
+            // moving from hold1 (or nobody), never the one that is leaving.
+            if (XIU_RAM_cancel) begin
+                if (hold_pop || drop_pop) begin
+                    if (hold1_valid && !hold1_data.op[2] &&
+                        hold1_data.addr == XIU_RAM_cancel_addr) begin
+                        hold_drop <= 1'b1;
+                    end
+                end
+                else begin
+                    if (hold_valid && !hold_data.op[2] &&
+                        hold_data.addr == XIU_RAM_cancel_addr) begin
+                        hold_drop <= 1'b1;
+                    end
+                    if (hold1_valid && !hold1_data.op[2] &&
+                        hold1_data.addr == XIU_RAM_cancel_addr) begin
+                        hold1_drop <= 1'b1;
+                    end
                 end
             end
         end
@@ -334,6 +433,7 @@ module RAM (
     // outstanding, so four entries never overflow.
     logic [3:0] rsp_valid;
     logic [1:0] f_shift [4];
+    logic       f_canceled [4];
     OpLsu_t     f_oplsu [4];
     data_t      f_rdata [4];
     pgr_t       f_prd [4];
@@ -378,7 +478,7 @@ module RAM (
 `endif
         end
 
-        RAM_out_valid     = rsp_valid[0] || req_rsp_valid;
+        RAM_out_valid     = rsp_valid[0] || rsp_valid_q;
         RAM_IFU_valid     = RAM_out_valid && !out_src;
         RAM_IFU_data.data = out_raw;
 `ifdef SIMU
@@ -386,6 +486,7 @@ module RAM (
 `endif
 
         RAM_XIU_valid   = RAM_out_valid && out_src;
+        RAM_XIU_canceled = RAM_out_valid && out_src && rsp_valid[0] && f_canceled[0];
         RAM_XIU_data.prd = out_prd;
         RAM_XIU_data.old_wd = out_old_wd;
         rsp_tdata       = out_raw >> {out_shift, 3'b0};
@@ -404,7 +505,7 @@ module RAM (
 
         out_RAM_ready = out_src ? XIU_RAM_ready : IFU_RAM_ready;
         out_RAM_shake = RAM_out_valid && out_RAM_ready;
-        comb_consumed = req_rsp_valid && !rsp_valid[0] && out_RAM_ready;
+        comb_consumed = rsp_valid_q && !rsp_valid[0] && out_RAM_ready;
 
         // The push target: the first empty slot after the eventual pop shift.
         push_idx = !rsp_valid[0] ? 2'd0 :
@@ -428,6 +529,9 @@ module RAM (
                 f_shift[0]  <= f_shift[1];
                 f_shift[1]  <= f_shift[2];
                 f_shift[2]  <= f_shift[3];
+                f_canceled[0] <= f_canceled[1];
+                f_canceled[1] <= f_canceled[2];
+                f_canceled[2] <= f_canceled[3];
                 f_oplsu[0]  <= f_oplsu[1];
                 f_oplsu[1]  <= f_oplsu[2];
                 f_oplsu[2]  <= f_oplsu[3];
@@ -449,20 +553,37 @@ module RAM (
                 f_Commit[2] <= f_Commit[3];
 `endif
             end
-            // Push the combinational response when it was not consumed, into
-            // the first empty slot (the valid count).
-            if (req_rsp_valid && !comb_consumed) begin
+            // Push the combinational response when it was not consumed, or
+            // the placeholder response of a retracted hold entry, into the
+            // first empty slot.  drop_pop is gated by !rsp_valid_q, so the
+            // two cases never share an edge.
+            if ((rsp_valid_q && !comb_consumed) || drop_pop) begin
                 rsp_valid[push_idx] <= 1'b1;
-                f_shift[push_idx]   <= req_shift;
-                f_oplsu[push_idx]   <= req_oplsu;
-                f_rdata[push_idx]   <= ram_data;
-                f_prd[push_idx]     <= req_prd;
-                f_old_wd[push_idx]  <= req_old_wd;
-                f_src[push_idx]     <= req_src;
+                if (drop_pop) begin
+                    f_canceled[push_idx] <= 1'b1;
+                    f_shift[push_idx]   <= hold_data.addr[1:0];
+                    f_oplsu[push_idx]   <= OpLsu_t'(hold_data.op);
+                    f_rdata[push_idx]   <= '0;
+                    f_prd[push_idx]     <= hold_data.prd;
+                    f_old_wd[push_idx]  <= hold_data.old_wd;
+                    f_src[push_idx]     <= 1'b1;
 `ifdef SIMU
-                f_Commit[push_idx]      <= req_Commit;
-                f_Commit[push_idx].data <= req_odata;
+                    f_Commit[push_idx]  <= hold_data.Commit;
 `endif
+                end
+                else begin
+                    f_canceled[push_idx] <= 1'b0;
+                    f_shift[push_idx]   <= req_shift;
+                    f_oplsu[push_idx]   <= req_oplsu;
+                    f_rdata[push_idx]   <= ram_data;
+                    f_prd[push_idx]     <= req_prd;
+                    f_old_wd[push_idx]  <= req_old_wd;
+                    f_src[push_idx]     <= req_src;
+`ifdef SIMU
+                    f_Commit[push_idx]      <= req_Commit;
+                    f_Commit[push_idx].data <= req_odata;
+`endif
+                end
             end
         end
     end

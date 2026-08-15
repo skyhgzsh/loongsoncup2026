@@ -67,6 +67,10 @@ module BSE (
         .RAM_XIU_ready   (RAM_XIU_ready),
         .RAM_XIU_valid   (RAM_XIU_valid),
         .RAM_XIU_data    (RAM_XIU_data),
-        .XIU_RAM_ready   (XIU_RAM_ready)
+        .RAM_XIU_canceled(),
+        .XIU_RAM_ready   (XIU_RAM_ready),
+        .XIU_RAM_cancel  (1'b0),
+        .XIU_RAM_cancel_addr('0),
+        .XIU_RAM_cancel_same(1'b0)
     );
 endmodule

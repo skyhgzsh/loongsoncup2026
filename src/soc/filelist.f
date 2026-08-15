@@ -6,6 +6,7 @@ LSU.sv
 RAM.sv
 BSE.sv
 EXT.sv
+EXT_CACHE.sv
 URT.sv
 async.v
 CPU.sv

@@ -104,7 +104,6 @@ module LSU (
 
     logic      reg_xiu_req_valid;
     XIU_LSU_t  reg_xiu_req_data;
-    addr_dom_t reg_xiu_dom;
     (* dont_touch = "true" *) logic reg_xiu_is_base;
     (* dont_touch = "true" *) logic reg_xiu_is_ext;
     (* dont_touch = "true" *) logic reg_xiu_is_uart;
@@ -191,10 +190,6 @@ module LSU (
         xiu_is_ext  = xiu_dom == EXT_DOM;
         xiu_is_uart = xiu_dom == URT_DOM;
 
-        reg_xiu_dom     = reg_xiu_req_data.addr[ADDR_DOM_H:ADDR_DOM_L];
-        reg_xiu_is_base = reg_xiu_dom == BSE_DOM;
-        reg_xiu_is_ext  = reg_xiu_dom == EXT_DOM;
-        reg_xiu_is_uart = reg_xiu_dom == URT_DOM;
     end
 
     //=========================================================================
@@ -228,6 +223,17 @@ module LSU (
     logic     ext_xiu_rsp_valid;
     WBU_t     ext_xiu_rsp_data;
     logic     ext_xiu_rsp_ready;
+
+    logic     ext_cache_req_valid;
+    XIU_LSU_t ext_cache_req_data;
+    logic     ext_cache_req_ready;
+    logic     ext_cache_rsp_valid;
+    WBU_t     ext_cache_rsp_data;
+    logic     ext_cache_rsp_ready;
+    logic     ext_cache_canceled;
+    logic     ext_cache_cancel;
+    waddr_t   ext_cache_cancel_addr;
+    logic     ext_cache_cancel_same;
 
     logic     urt_xiu_req_valid;
     XIU_LSU_t urt_xiu_req_data;
@@ -293,12 +299,16 @@ module LSU (
           .RAM_IFU_valid   (ext_ifu_rsp_valid),
           .RAM_IFU_data    (ext_ifu_rsp_data),
           .IFU_RAM_ready   (ext_ifu_rsp_ready),
-          .XIU_RAM_valid   (ext_xiu_req_valid),
-          .XIU_RAM_data    (ext_xiu_req_data),
-          .RAM_XIU_ready   (ext_xiu_req_ready),
-          .RAM_XIU_valid   (ext_xiu_rsp_valid),
-          .RAM_XIU_data    (ext_xiu_rsp_data),
-          .XIU_RAM_ready   (ext_xiu_rsp_ready)
+          .XIU_RAM_valid   (ext_cache_req_valid),
+          .XIU_RAM_data    (ext_cache_req_data),
+          .RAM_XIU_ready   (ext_cache_req_ready),
+          .RAM_XIU_valid   (ext_cache_rsp_valid),
+          .RAM_XIU_data    (ext_cache_rsp_data),
+          .RAM_XIU_canceled(ext_cache_canceled),
+          .XIU_RAM_ready   (ext_cache_rsp_ready),
+          .XIU_RAM_cancel  (ext_cache_cancel),
+          .XIU_RAM_cancel_addr(ext_cache_cancel_addr),
+          .XIU_RAM_cancel_same(ext_cache_cancel_same)
 `ifdef SIMU,
           .trace_isu_valid (trace_ext_valid)
         , .trace_store_done(trace_ext_store_done)
@@ -306,6 +316,27 @@ module LSU (
         , .trace_rsp_valid (trace_ext_rsp_valid)
         , .trace_rsp_commit(trace_ext_rsp_commit)
 `endif
+    );
+
+    EXT_CACHE u_EXT_CACHE (
+        .clk,
+        .rst,
+        .LSU_CACHE_valid(ext_xiu_req_valid),
+        .LSU_CACHE_data (ext_xiu_req_data),
+        .CACHE_LSU_ready(ext_xiu_req_ready),
+        .CACHE_LSU_valid(ext_xiu_rsp_valid),
+        .CACHE_LSU_data (ext_xiu_rsp_data),
+        .LSU_CACHE_ready(ext_xiu_rsp_ready),
+        .CACHE_RAM_valid(ext_cache_req_valid),
+        .CACHE_RAM_data (ext_cache_req_data),
+        .RAM_CACHE_ready(ext_cache_req_ready),
+        .RAM_CACHE_valid(ext_cache_rsp_valid),
+        .RAM_CACHE_data (ext_cache_rsp_data),
+        .RAM_CACHE_canceled(ext_cache_canceled),
+        .CACHE_RAM_ready(ext_cache_rsp_ready),
+        .CACHE_RAM_cancel(ext_cache_cancel),
+        .CACHE_RAM_cancel_addr(ext_cache_cancel_addr),
+        .CACHE_RAM_cancel_same(ext_cache_cancel_same)
     );
 
     URT u_URT (
@@ -342,7 +373,6 @@ module LSU (
         // no combinational bypass here.  The bypass is applied only as a
         // loopback update of the request slot itself (see always_ff below),
         // so a store reaches BSE/EXT only after its rs2 is already valid.
-        reg_xiu_store            = reg_xiu_req_data.op[2];
         reg_xiu_req_ready_to_mem = !reg_xiu_store || reg_store_ready;
 
         bse_xiu_req_valid = reg_xiu_req_valid && reg_xiu_req_ready_to_mem && reg_xiu_is_base;
@@ -384,12 +414,23 @@ module LSU (
         if (rst) begin
             reg_xiu_req_valid <= 1'b0;
             reg_xiu_req_data  <= '0;
+            reg_xiu_is_base   <= 1'b0;
+            reg_xiu_is_ext    <= 1'b0;
+            reg_xiu_is_uart   <= 1'b0;
+            reg_xiu_store     <= 1'b0;
             reg_store_ready   <= 1'b0;
         end
         else if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
             reg_xiu_req_valid <= lsu_eff_valid;
             if (lsu_eff_valid) begin
                 reg_xiu_req_data <= lsu_eff_data;
+                // Latch the address domain with the request so the
+                // registered request's own address bits do not have to be
+                // decoded on the LSU-ready/accept path every cycle.
+                reg_xiu_is_base <= xiu_is_base;
+                reg_xiu_is_ext  <= xiu_is_ext;
+                reg_xiu_is_uart <= xiu_is_uart;
+                reg_xiu_store   <= lsu_eff_data.op[2];
                 // Apply the live writeback bypass at the capture edge, so a
                 // store whose data producer fires this same cycle does not
                 // miss the latch window on the following cycle.
@@ -399,6 +440,10 @@ module LSU (
                 reg_store_ready      <= !lsu_eff_data.op[2] || rs2_byp.byp == BypRdy;
             end
             else begin
+                reg_xiu_is_base <= 1'b0;
+                reg_xiu_is_ext  <= 1'b0;
+                reg_xiu_is_uart <= 1'b0;
+                reg_xiu_store   <= 1'b0;
                 reg_store_ready <= 1'b0;
             end
         end
@@ -502,7 +547,15 @@ module LSU (
 
         wbu_out    = !reg_wbu_valid || WBU_LSU_ready;
         wbu_in_buf = skd_wbu_valid || (wbu_in_valid && wbu_in_ready);
-        wbu_nxt    = skd_wbu_valid ? skd_wbu_data : wbu_in_data;
+        // Merge the skid-recirculation select into the three-way source
+        // priority mux instead of composing two mux levels.  The response
+        // path from the SRAM controllers to this register is dominated by
+        // routing, so dropping one LUT level is worth the duplicated select
+        // term.
+        wbu_nxt = skd_wbu_valid ? skd_wbu_data :
+                  bse_xiu_rsp_valid ? bse_xiu_rsp_data :
+                  ext_xiu_rsp_valid ? ext_xiu_rsp_data :
+                  urt_xiu_rsp_valid ? urt_xiu_rsp_data : '0;
     end
 
     always_ff @(posedge clk) begin : wbu_rsp_ff

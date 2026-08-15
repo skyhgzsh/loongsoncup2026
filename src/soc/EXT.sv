@@ -38,7 +38,12 @@ module EXT (
     output logic     RAM_XIU_ready,
     output logic     RAM_XIU_valid,
     output WBU_t     RAM_XIU_data,
-    input  logic     XIU_RAM_ready
+    output logic     RAM_XIU_canceled,
+    input  logic     XIU_RAM_ready,
+
+    input  logic     XIU_RAM_cancel,
+    input  waddr_t   XIU_RAM_cancel_addr,
+    input  logic     XIU_RAM_cancel_same
 );
     RAM u_RAM (
         .clk             (clk),
@@ -67,6 +72,10 @@ module EXT (
         .RAM_XIU_ready   (RAM_XIU_ready),
         .RAM_XIU_valid   (RAM_XIU_valid),
         .RAM_XIU_data    (RAM_XIU_data),
-        .XIU_RAM_ready   (XIU_RAM_ready)
+        .RAM_XIU_canceled(RAM_XIU_canceled),
+        .XIU_RAM_ready   (XIU_RAM_ready),
+        .XIU_RAM_cancel  (XIU_RAM_cancel),
+        .XIU_RAM_cancel_addr(XIU_RAM_cancel_addr),
+        .XIU_RAM_cancel_same(XIU_RAM_cancel_same)
     );
 endmodule
