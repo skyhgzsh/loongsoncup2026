@@ -27,7 +27,7 @@ module KonataTrace (
     input Commit_t retire_wbu
 );
 
-    localparam int MAP_SIZE = 128;
+    localparam int MAP_SIZE = 256;
 
     string  trace_path;
     integer trace_fd;
@@ -165,7 +165,7 @@ module KonataTrace (
             KonataRFU:         stage_name = "URF";
             KonataRFU_SKD:     stage_name = "SRF";
             KonataBPU:         stage_name = "UP";
-            KonataBPU_SKD:     stage_name = "SPP";
+            KonataBPU_SKD:     stage_name = "SPX";
             KonataIXU:         stage_name = "UX";
             KonataALU_WBU_SKD: stage_name = "SAW";
             KonataALU_WBU:     stage_name = "RAW";

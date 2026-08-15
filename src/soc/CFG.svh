@@ -161,6 +161,40 @@ package CFG;
     // Every registered pipeline slot is exposed: each two-entry elastic
     // buffer contributes its reg (the stage itself) and its extra skid slot
     // (*_SKD), and every multi-cycle unit exposes its internal stages.
+    //
+    // Channel naming: the Konata renderer maps each stage to a short code.
+    //   U<stage>  : the stage's own register
+    //   R<stage>W : a result held at the writeback boundary of that stage
+    //   S<src><dst>: the skid slot between a producer and its consumer
+    //
+    // lane  stage               module / slot           code
+    // ------------------------------------------------------------------
+    //  0    KonataIFU           IFU reg                UF
+    //  1    KonataIFU_SKD       IFU -> RAU skid        SFR
+    //  2    KonataRAU           RAU reg                UR
+    //  3    KonataRAU_SKD       RAU -> RFU skid        SRR
+    //  4    KonataRFU           RFU reg                URF
+    //  5    KonataRFU_SKD       RFU -> BPU skid        SRF
+    //  6    KonataBPU           BPU reg                UP
+    //  7    KonataBPU_SKD       BPU -> XIU skid        SPX
+    //  8    KonataIXU           XIU issue slot         UX
+    //  9    KonataALU_WBU_SKD   XIU ALU WBU skid       SAW
+    // 10    KonataALU_WBU       XIU ALU WBU reg        RAW
+    // 11    KonataMUL0          MUL s0                 UM0
+    // 12    KonataMUL1          MUL s1                 UM1
+    // 13    KonataMUL_WBU       MUL writeback (s1)     RMW
+    // 14    KonataLSU           LSU request reg        UL
+    // 15    KonataBSE_REQ       BaseRAM request         UB
+    // 16    KonataBSE_RSP       BaseRAM response        RBW
+    // 17    KonataEXT_REQ       ExtRAM request          UE
+    // 18    KonataEXT_RSP       ExtRAM response         REW
+    // 19    KonataURT_REQ       UART request            UU
+    // 20    KonataURT_RSP       UART response           RUW
+    // 21    KonataWBU_SKD       RRU WBU skid            SWW
+    // 22    KonataWBU           RRU WBU reg (retire)    UW
+    // (KonataLSU_RSP and KonataMUL2 are kept for source compatibility but
+    //  no lane uses them: LSU responses surface through BSE/EXT/URT_RSP,
+    //  and the multiply writeback is exposed as KonataMUL_WBU.)
     typedef enum logic [4:0] {
         KonataNone,
         KonataIFU,

@@ -72,7 +72,7 @@ module RAM (
 
     (* iob = "true" *)
     addr_sub_t req_addr;
-    (* iob = "true" *)
+    //    (* iob = "true" *)
     data_t     req_wdata;
     (* iob = "true" *)
     data_t     rsp_rdata;
@@ -82,7 +82,7 @@ module RAM (
     logic      req_oe_n;
     (* iob = "true" *)
     logic      req_we_n;
-    (* iob = "true" *)
+    //    (* iob = "true" *)
     strb_t     req_be_n;
 
     assign ram_addr = req_addr;
@@ -128,6 +128,15 @@ module RAM (
     // data arrives instead of being computed from req_cyc, keeping the
     // SRAM-cycle compare off the long controller -> LSU/WBU path.
     logic         rsp_valid_q;
+    logic         rsp_valid_q2;
+    logic         rsp_src_q;
+    logic   [1:0] rsp_shift_q;
+    OpLsu_t       rsp_oplsu_q;
+    pgr_t         rsp_prd_q;
+    pgr_t         rsp_old_wd_q;
+`ifdef SIMU
+    Commit_t      rsp_Commit_q;
+`endif
 
 `ifdef SIMU
     Commit_t req_Commit;
@@ -182,7 +191,7 @@ module RAM (
 
     always_comb begin
         ifu_pop = reg_ifu_valid && RAM_ing_ready;
-        RAM_IFU_ready = !rst && (!reg_ifu_valid || ifu_pop);
+        RAM_IFU_ready = !reg_ifu_valid || ifu_pop;
 
         hold_full   = hold1_valid;
         hold_pop    = !req_busy && !reg_ifu_valid && hold_valid && !hold_drop;
@@ -191,7 +200,7 @@ module RAM (
         // XIU requests queue in the two-entry hold buffer.  Keeping
         // RAM_XIU_ready independent of reg_ifu_valid cuts the IFU->ready->
         // cache->request chain off the controller CE paths.
-        hold_push   = !rst && !hold_full && XIU_RAM_valid && !hold_direct;
+        hold_push   = !hold_full && XIU_RAM_valid && !hold_direct;
 
         ing_is_hold = hold_valid && !reg_ifu_valid && !hold_drop;
 
@@ -218,12 +227,12 @@ module RAM (
         // preserved.  Skip the cycle a real response also completes to keep
         // the response FIFO to one push per edge.
         drop_pop = !req_busy && !reg_ifu_valid && hold_valid && hold_drop &&
-                   !rsp_valid_q;
+                   !rsp_valid_q2;
 
-        RAM_ing_ready = !rst && !req_busy;
+        RAM_ing_ready = !req_busy;
         ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;
 
-        RAM_XIU_ready = !rst && !hold_full;
+        RAM_XIU_ready = !hold_full;
 
         req_tdata = ram_data >> {req_shift, 3'b0};
         unique0 case (req_oplsu[1:0])
@@ -248,6 +257,12 @@ module RAM (
             req_busy   <= 1'b0;
             req_cyc    <= '0;
             rsp_valid_q <= 1'b0;
+            rsp_valid_q2 <= 1'b0;
+            rsp_src_q    <= 1'b0;
+            rsp_shift_q  <= '0;
+            rsp_oplsu_q  <= LsuLdW;
+            rsp_prd_q    <= '0;
+            rsp_old_wd_q <= '0;
             req_addr   <= '0;
             req_wdata  <= '0;
             req_ce_n   <= 1'b1;
@@ -274,8 +289,13 @@ module RAM (
                         req_wdata  <= ing_RAM_data << {ing_RAM_wshift, 3'b0};
                         req_oe_n   <= ing_RAM_oplsu[2];
                         req_we_n   <= !ing_RAM_oplsu[2];
+                        // Local copy of the dispatch select for the IOB
+                        // byte-enable register, so req_be_n does not share
+                        // the high-fanout request-capture select net that
+                        // feeds every other captured field.
                         req_be_n   <= reg_ifu_valid ? 4'b0000 :
-                                      (ing_is_hold ? hold_data.be_n : XIU_RAM_data.be_n);
+                                      ((hold_valid && !reg_ifu_valid && !hold_drop)
+                                       ? hold_data.be_n : XIU_RAM_data.be_n);
                         req_src    <= ing_RAM_src;
                         req_oplsu  <= ing_RAM_oplsu;
                         req_shift  <= ing_RAM_shift;
@@ -322,6 +342,26 @@ module RAM (
                 rsp_valid_q <= req_state && !req_oplsu[2] && !req_end &&
                                req_cyc >= cyc_t'(RAM_CYC - 2);
             end
+
+            // All SRAM read data enters through the IOB rsp_rdata register.
+            // The access lasts the full three beats; rsp_rdata latches the
+            // bus at the edge that closes the third beat, and the response
+            // metadata is registered in the same edge for presentation on
+            // the following cycle.
+            rsp_rdata <= ram_data;
+            rsp_valid_q2 <= rsp_valid_q;
+            if (rsp_valid_q) begin
+                rsp_src_q    <= req_src;
+                rsp_shift_q  <= req_shift;
+                rsp_oplsu_q  <= req_oplsu;
+                rsp_prd_q    <= req_prd;
+                rsp_old_wd_q <= req_old_wd;
+`ifdef SIMU
+                rsp_Commit_q      <= req_Commit;
+                rsp_Commit_q.data <= req_odata;
+`endif
+            end
+
         end
     end
 
@@ -415,7 +455,6 @@ module RAM (
         end
     end
 
-    data_t        rsp_tdata;
     data_t        rsp_odata;
 
     logic RAM_out_valid;
@@ -466,19 +505,18 @@ module RAM (
 `endif
         end
         else begin
-            out_src    = req_src;
-            out_shift  = req_shift;
-            out_oplsu  = req_oplsu;
-            out_raw    = ram_data;
-            out_prd    = req_prd;
-            out_old_wd = req_old_wd;
+            out_src    = rsp_src_q;
+            out_shift  = rsp_shift_q;
+            out_oplsu  = rsp_oplsu_q;
+            out_raw    = rsp_rdata;
+            out_prd    = rsp_prd_q;
+            out_old_wd = rsp_old_wd_q;
 `ifdef SIMU
-            out_Commit = req_Commit;
-            if (!req_oplsu[2]) out_Commit.data = req_odata;
+            out_Commit = rsp_Commit_q;
 `endif
         end
 
-        RAM_out_valid     = rsp_valid[0] || rsp_valid_q;
+        RAM_out_valid     = rsp_valid[0] || rsp_valid_q2;
         RAM_IFU_valid     = RAM_out_valid && !out_src;
         RAM_IFU_data.data = out_raw;
 `ifdef SIMU
@@ -489,10 +527,15 @@ module RAM (
         RAM_XIU_canceled = RAM_out_valid && out_src && rsp_valid[0] && f_canceled[0];
         RAM_XIU_data.prd = out_prd;
         RAM_XIU_data.old_wd = out_old_wd;
-        rsp_tdata       = out_raw >> {out_shift, 3'b0};
-        unique0 case (out_oplsu[1:0])
-            2'b00:   rsp_odata = {{24{rsp_tdata[7]}}, rsp_tdata[7:0]};
-            2'b10:   rsp_odata = rsp_tdata;
+        // Byte-lane shift and sign extension share one 4-bit select (op,
+        // shift), so every result bit collapses to a single 16:1 LUT
+        // instead of a shifter followed by an extension mux.
+        unique0 case ({out_oplsu[1:0], out_shift})
+            4'b1000: rsp_odata = out_raw;
+            4'b0000: rsp_odata = {{24{out_raw[7]}},  out_raw[7:0]};
+            4'b0001: rsp_odata = {{24{out_raw[15]}}, out_raw[15:8]};
+            4'b0010: rsp_odata = {{24{out_raw[23]}}, out_raw[23:16]};
+            4'b0011: rsp_odata = {{24{out_raw[31]}}, out_raw[31:24]};
             default: rsp_odata = 'x;
         endcase
         RAM_XIU_data.wdata = rsp_odata;
@@ -505,7 +548,7 @@ module RAM (
 
         out_RAM_ready = out_src ? XIU_RAM_ready : IFU_RAM_ready;
         out_RAM_shake = RAM_out_valid && out_RAM_ready;
-        comb_consumed = rsp_valid_q && !rsp_valid[0] && out_RAM_ready;
+        comb_consumed = rsp_valid_q2 && !rsp_valid[0] && out_RAM_ready;
 
         // The push target: the first empty slot after the eventual pop shift.
         push_idx = !rsp_valid[0] ? 2'd0 :
@@ -557,7 +600,7 @@ module RAM (
             // the placeholder response of a retracted hold entry, into the
             // first empty slot.  drop_pop is gated by !rsp_valid_q, so the
             // two cases never share an edge.
-            if ((rsp_valid_q && !comb_consumed) || drop_pop) begin
+            if ((rsp_valid_q2 && !comb_consumed) || drop_pop) begin
                 rsp_valid[push_idx] <= 1'b1;
                 if (drop_pop) begin
                     f_canceled[push_idx] <= 1'b1;
@@ -573,15 +616,14 @@ module RAM (
                 end
                 else begin
                     f_canceled[push_idx] <= 1'b0;
-                    f_shift[push_idx]   <= req_shift;
-                    f_oplsu[push_idx]   <= req_oplsu;
-                    f_rdata[push_idx]   <= ram_data;
-                    f_prd[push_idx]     <= req_prd;
-                    f_old_wd[push_idx]  <= req_old_wd;
-                    f_src[push_idx]     <= req_src;
+                    f_shift[push_idx]   <= rsp_shift_q;
+                    f_oplsu[push_idx]   <= rsp_oplsu_q;
+                    f_rdata[push_idx]   <= rsp_rdata;
+                    f_prd[push_idx]     <= rsp_prd_q;
+                    f_old_wd[push_idx]  <= rsp_old_wd_q;
+                    f_src[push_idx]     <= rsp_src_q;
 `ifdef SIMU
-                    f_Commit[push_idx]      <= req_Commit;
-                    f_Commit[push_idx].data <= req_odata;
+                    f_Commit[push_idx]      <= rsp_Commit_q;
 `endif
                 end
             end

@@ -402,7 +402,7 @@ module CPU (
 `endif
 
         konata_lanes[13].valid  = mul_s2_valid;
-        konata_lanes[13].stage  = KonataMUL2;
+        konata_lanes[13].stage  = KonataMUL_WBU;
         konata_lanes[13].Commit = mul_s2_data.Commit;
 
         // LSU input request register (cut the BPU->controller path).

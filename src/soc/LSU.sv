@@ -179,7 +179,7 @@ module LSU (
         if (reg_fast_valid) lsu_eff_data = reg_fast_data;
         else                lsu_eff_data = XIU_LSU_data;
 
-        LSU_RFU_ready = !rst && !reg_fast_valid;
+        LSU_RFU_ready = !reg_fast_valid;
 
         ifu_dom     = {2'b0, IFU_LSU_data.addr[ADDR_DOM_L]};
         ifu_is_base = ifu_dom == BSE_DOM;
@@ -225,17 +225,6 @@ module LSU (
     logic     ext_mem_rsp_valid;
     WBU_t     ext_mem_rsp_data;
     logic     ext_xiu_rsp_ready;
-
-    logic     ext_cache_req_valid;
-    XIU_LSU_t ext_cache_req_data;
-    logic     ext_cache_req_ready;
-    logic     ext_cache_rsp_valid;
-    WBU_t     ext_cache_rsp_data;
-    logic     ext_cache_rsp_ready;
-    logic     ext_cache_canceled;
-    logic     ext_cache_cancel;
-    waddr_t   ext_cache_cancel_addr;
-    logic     ext_cache_cancel_same;
 
     logic     urt_xiu_req_valid;
     XIU_LSU_t urt_xiu_req_data;
@@ -295,34 +284,6 @@ module LSU (
         .ext_ram_ce_n,
         .ext_ram_oe_n,
         .ext_ram_we_n,
-          .IFU_RAM_valid   (ext_ifu_req_valid),
-          .IFU_RAM_data    (ext_ifu_req_data),
-          .RAM_IFU_ready   (ext_ifu_req_ready),
-          .RAM_IFU_valid   (ext_ifu_rsp_valid),
-          .RAM_IFU_data    (ext_ifu_rsp_data),
-          .IFU_RAM_ready   (ext_ifu_rsp_ready),
-          .XIU_RAM_valid   (ext_cache_req_valid),
-          .XIU_RAM_data    (ext_cache_req_data),
-          .RAM_XIU_ready   (ext_cache_req_ready),
-          .RAM_XIU_valid   (ext_cache_rsp_valid),
-          .RAM_XIU_data    (ext_cache_rsp_data),
-          .RAM_XIU_canceled(ext_cache_canceled),
-          .XIU_RAM_ready   (ext_cache_rsp_ready),
-          .XIU_RAM_cancel  (ext_cache_cancel),
-          .XIU_RAM_cancel_addr(ext_cache_cancel_addr),
-          .XIU_RAM_cancel_same(ext_cache_cancel_same)
-`ifdef SIMU,
-          .trace_isu_valid (trace_ext_valid)
-        , .trace_store_done(trace_ext_store_done)
-        , .trace_commit    (trace_ext_commit)
-        , .trace_rsp_valid (trace_ext_rsp_valid)
-        , .trace_rsp_commit(trace_ext_rsp_commit)
-`endif
-    );
-
-    EXT_CACHE u_EXT_CACHE (
-        .clk,
-        .rst,
         .LSU_CACHE_valid(ext_xiu_req_valid),
         .LSU_CACHE_data (ext_xiu_req_data),
         .CACHE_LSU_ready(ext_xiu_req_ready),
@@ -331,16 +292,19 @@ module LSU (
         .LSU_CACHE_ready(ext_xiu_rsp_ready),
         .CACHE_MEM_valid(ext_mem_rsp_valid),
         .CACHE_MEM_data (ext_mem_rsp_data),
-        .CACHE_RAM_valid(ext_cache_req_valid),
-        .CACHE_RAM_data (ext_cache_req_data),
-        .RAM_CACHE_ready(ext_cache_req_ready),
-        .RAM_CACHE_valid(ext_cache_rsp_valid),
-        .RAM_CACHE_data (ext_cache_rsp_data),
-        .RAM_CACHE_canceled(ext_cache_canceled),
-        .CACHE_RAM_ready(ext_cache_rsp_ready),
-        .CACHE_RAM_cancel(ext_cache_cancel),
-        .CACHE_RAM_cancel_addr(ext_cache_cancel_addr),
-        .CACHE_RAM_cancel_same(ext_cache_cancel_same)
+        .IFU_RAM_valid   (ext_ifu_req_valid),
+        .IFU_RAM_data    (ext_ifu_req_data),
+        .RAM_IFU_ready   (ext_ifu_req_ready),
+        .RAM_IFU_valid   (ext_ifu_rsp_valid),
+        .RAM_IFU_data    (ext_ifu_rsp_data),
+        .IFU_RAM_ready   (ext_ifu_rsp_ready)
+`ifdef SIMU
+        , .trace_isu_valid (trace_ext_valid)
+        , .trace_store_done(trace_ext_store_done)
+        , .trace_commit    (trace_ext_commit)
+        , .trace_rsp_valid (trace_ext_rsp_valid)
+        , .trace_rsp_commit(trace_ext_rsp_commit)
+`endif
     );
 
     URT u_URT (
@@ -389,7 +353,7 @@ module LSU (
         reg_xiu_req_accept = reg_xiu_req_valid && reg_xiu_req_ready_to_mem &&
             ((reg_xiu_is_base && bse_xiu_req_ready) || (reg_xiu_is_ext && ext_xiu_req_ready) ||
              (reg_xiu_is_uart && urt_xiu_req_ready));
-        LSU_XIU_ready = !rst && !reg_fast_valid &&
+        LSU_XIU_ready = !reg_fast_valid &&
             (!reg_xiu_req_valid || reg_xiu_req_accept);
     end
 
