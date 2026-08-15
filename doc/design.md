@@ -436,3 +436,45 @@ cancel_same` 撤回投机读，`RAM_CACHE_canceled` 回报已取消。
 16 KiB 写通直映 cache，并以“投机 SRAM 读 + 寄存器化取消”把缓存命中
 开销控制在 2 拍；SRAM 控制链通过 `req_busy/rsp_valid_q` 重定时，UART
 补齐双停止位。板级实测 191.0 MHz、WNS 0.000 ns、218 ms。
+
+## 16. cache 剖析与优化实验（追加记录）
+
+### 16.1 复现与最差路径
+
+- 191.0 MHz 复现 WNS **0.000 ns**，最差路径：
+  `u_EXT/u_RAM/hold1_valid_reg/C → req_be_n_reg[1]/D`（4 级 LUT；
+  关键路由是 `hold1_valid → CACHE 握手 → RAM 控制器 → be_n IOB`，末段
+  `req_be_n[1]_i_1_n_0` 走线 1.076 ns）。
+
+### 16.2 命中率实测（SIMU 计数器）
+
+| workload | ldw | hit | alloc | ram_shake |
+|---|---:|---:|---:|---:|
+| matrix | 1,778,688 | 656,640（36.9%） | 903,168 | 1,778,688 |
+| crypto | 2,097,152 | 0（0%） | 2,097,152 | 2,097,152 |
+| stream | 0（load 走 BSE） | - | - | 0（store 直通） |
+
+- matrix：每个 ldw 都投机占一次 SRAM 读；命中靠取消协议节省响应等待，
+  但 SRAM 带宽已满。
+- crypto：`r5&0x7fffff` 派生地址在 2M 字伪随机域上无复用，任何 ≤64K 字
+  直映 cache 都无法命中——cache 对该 workload 结构性无效。
+
+### 16.3 已试改动（均中性或失败，已回退）
+
+1. **扩容 4096→16384 字**（参数化 `INDEX/TAG` 拆分）：matrix/crypto 周期
+   与命中数完全不变，说明 4K 容量未饱和、扩容无收益。
+2. **stw 同 tag 才失效**（写通字粒度下 A 写不应冲掉 B/C 行）+ 4 项失效
+   FIFO 避免 tmem 单写口冲突：功能通过，但 hit/周期不变（索引/标签分布
+   下 store 并未与读行冲突）。
+3. **排队 load 提前查 cache（held-burst）原型**：pend 非空时 ldw 先查表、
+   命中不打 SRAM，miss 下一拍转发。原型中 SRAM 读从 1,778,688 降到
+   1,340,928（-437,760），但接受节奏与响应顺序问题导致 matrix 结果错、
+   周期几乎不变，已整体回退；方案要点与失败原因记录在此备后续重做。
+
+### 16.4 结论
+
+- matrix 的瓶颈是“每 ldw 都占用一次 3 拍 SRAM”的带宽税 + 单 LSU 响应
+  汇合；纯命中率优化天花板有限，必须让命中不产生 SRAM 请求
+  （held-burst 方向），且要严格保持 pend/响应顺序。
+- crypto 无法用直映小 cache 改善；需要流式预取或不同数据布局，RTL
+  内没有可移植的收益。
