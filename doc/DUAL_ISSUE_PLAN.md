@@ -142,3 +142,12 @@ valid 链锁死；随后 IFU 卡在 FILLING，fib 全部错。已整体回退到
 - `RRU_IFU_ready[1:0]` 用寄存器输出（一拍 ready 延迟由 pair 缓冲吸收），
   彻底切断 ready 与 PCU/valid 的组合依赖；
 - 先只打开 lane0 验证周期不变，再逐步开放 lane1。
+
+### 7.2 第三轮尝试（仍回退，目标回合审计 blocked）
+
+把 fetch 与 shake、rename 与 ready 拆成独立 `always_comb` 块后，
+`rru_ifu_ready` 的 UNOPTFLAT 消失，但同构组合环转移到
+`res_RAU_RFU1_shake`（路径经 `rd_ready`/`RAU_RFU_out` 回自己）。说明
+Verilator 对这套“组合直通 2 宽握手”进行信号级环分析时，跨块写法不能
+规避；必须改成文档 7.1 的“pair 缓冲 + 寄存 ready”完整握手，或对相关
+UNOPTFLAT 显式豁免，二者需要用户授权方向。已回退保绿。
