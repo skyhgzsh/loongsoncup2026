@@ -113,3 +113,20 @@ RAU pair 改名：
   `skd_RFU_BPU`；RFU/BPU 先按单发射消费，顺序天然保持。
 - flush 回卷时 RAU_SKD/RAU_REG 与 RFU_SKD/RFU_REG 按 lane0、lane1
   顺序依次归还 RAT/FLT（pair 的两个条目恰好落在相邻回卷状态）。
+
+## 7. step-2 首轮实现教训（已回退）
+
+首轮直接把 IFU 改成 2 宽组合直通、RAT 改双写寄存器阵、FLT 改计数器的
+尝试触发了 `RRU_IFU_ready ↔ IFU pair 数据 ↔ PCU` 的组合环：ready[1]
+若依赖当前 pair 的 WAW/RAW 检查，而检查依赖 PCU，PCU 又由
+`out_shake[1]`（依赖 ready[1]）推进，Verilator 报 UNOPTFLAT 并把整条
+valid 链锁死；随后 IFU 卡在 FILLING，fib 全部错。已整体回退到
+`d2175ef`。下一轮实现要点：
+
+- WAW/RAW 检查放在 IFU 侧，作为 `res_valid[1]` 的门控；`RRU_IFU_ready[1]`
+  只依赖 RRU 自己的寄存器状态（`FLT_has2`、`rd_ready_1`、
+  `RAU_pair_ready`），不得引用 `IFU_RRU_data/valid`。
+- 恢复 IFU 输出侧的 reg/skd 弹性缓冲（pair 缓冲），承担 ready 与 PCU
+  之间的一拍解耦；不要用组合直通替代它。
+- RAT 双写与 FLT 计数器逻辑单独建分支验证：先用 lane1 固定为 0 的方式
+  回归单发射周期不变，再逐步打开 pair 接受。
