@@ -86,6 +86,29 @@
     （中性）。当前基线 cancel 到达时序与旧基线不同，旧版的收益不迁移。
 - 结论：**回退**。当前三拍+IOB 时序下提前终止无收益。
 
+## 迭代 8：RFU/RAT 写使能去 case mux（已回退）
+
+- 意图：`reg_state[1]`（fo≈109）→ RFU_state WE / RAU_RFU CE 是 192.3
+  的最差路径族（4.606ns）。把 WORKING 分支的 RFU_pwen/PRF_wen 从 8 选 1
+  状态 mux 中提出，直接由 `reg_state[1]` 与 shake 门控，flush 回滚分支
+  留在慢 mux 里。
+- 实践：重写 `rfu_comb` 的 case（work 直出 + case 兜底 + 末端 OR/mux）。
+- 功能：fib + 四项 supervisor 全过，周期不变。
+- 时序：193.0 -0.039、194.0 -0.181。最差路径已从 reg_state→WE 移走
+  （该路径退出前十），但 BPU 旁路→ALU→WBU 链（~5.22ns）顶上，整体
+  WNS 与基线在布局噪声内（基线 193.0 +0.042）。无清晰净收益，**回退**。
+
+## 总结：单发射架构在该约束下的天花板
+
+- 经多轮验证：199ms 需要 Cycle/Freq < 194ms；当前 43.89M 拍即使在
+  201MHz 也只有 223.4ms，**仅靠频率不可能达标**。
+- 周期侧的三个大杠杆均被硬约束锁死：load→use=6 拍（SRAM 67MHz 三拍 +
+  IOB 锁存 + 命中延迟=SRAM 延迟）、look-through/提前派发（跨片组合链
+  -2~-3ns）、1 拍 MUL（DSP P→CARRY4 延迟 -2.8ns）。cache 对 matrix
+  无效（延迟约束，命中只省 SRAM 带宽）。
+- 唯一可达 <200ms 的路径是重做双发射（历史 CPU2 因 taken-branch 4 拍
+  回滚 + 单 WBU 口 + 保序气泡而 2.17x 变慢，需推倒重做 issue/回滚）。
+
 ## 迭代 3：关键路径扇出复制（进行中）
 
 - 意图：192.30MHz 下最差路径为 route 主导：
