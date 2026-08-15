@@ -91,7 +91,10 @@ module IFU (
     logic [LinePerCash-1:0] ICU_valid;
 
     tag_t  ICU_idxtag[LinePerCash-1:0];
-    (* ram_style = "distributed" *)inst_t ICU_inst  [InstPerCash-1:0];
+    // Compressed instructions are packed as even/odd pairs so one RAM read
+    // can supply both words of an aligned fetch.  The raw SIMU copy stays
+    // word-indexed for commit/Konata observation.
+    (* ram_style = "distributed" *)logic [57:0] ICU_inst [InstPerCash/2-1:0];
 
 `ifdef SIMU
     data_t ICU_rawinst[InstPerCash-1:0];
@@ -153,6 +156,7 @@ module IFU (
     logic     RAM_IFU_shake;
 
     inst_cmp_t inst_cmp;
+    inst_t     fill_stage;
 
     always_comb begin : ram_rsp_comb
         IFU_RAM_ready = ICU_state == FILLING && !rsp_end;
@@ -177,7 +181,13 @@ module IFU (
                 // rsp_off wraps to 0 on the final response with rsp_end set;
                 // that extra cycle must not re-write word 0 with stale data.
                 if (!rsp_end) begin
-                    ICU_inst[{ICU_idx, rsp_off}] <= inst_cmp.inst_cmp;
+                    if (rsp_off[OFF_L]) begin
+                        ICU_inst[{ICU_idx, rsp_off[OFF_H:OFF_L+1]}] <=
+                            {inst_cmp.inst_cmp, fill_stage};
+                    end
+                    else begin
+                        fill_stage <= inst_cmp.inst_cmp;
+                    end
                 end
 `ifdef SIMU
                 if (!rsp_end) begin
@@ -208,6 +218,7 @@ module IFU (
     PC_t  nxt_PC;
 
     inst_t         ICU_inst_out;
+    logic [57:0]   ICU_inst_pair;
     inst_pre_dec_t ICU_inst_dec;
 
     logic     res_IFU_RRU_valid;
@@ -222,7 +233,9 @@ module IFU (
         hit_valid  = ICU_valid[PCU_idx];
         hit        = hit_top && hit_idxtag && hit_valid;
 
-        ICU_inst_out = ICU_inst[{PCU_idx, PCU_off}];
+        ICU_inst_pair = ICU_inst[{PCU_idx, PCU_off[OFF_H:OFF_L+1]}];
+        ICU_inst_out = PCU_off[OFF_L] ?
+                       ICU_inst_pair[57:29] : ICU_inst_pair[28:0];
         ICU_inst_dec = inst_pre_decode(ICU_inst_out, {PCU_top, PCU_tag, PCU_idx, PCU_off});
 
         flush = XIU_OUT_valid && XIU_OUT_data.flush_valid;
