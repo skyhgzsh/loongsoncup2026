@@ -342,3 +342,62 @@
   - 199ms 需要 ~37.5~38M 拍 @196MHz；差距 ~9M 拍，集中在 crypto 的
     两条串行 load（12 拍）与 matrix 的 8 连读，需要访存系统层面的
     并行/缓存命中加速，风险高、本迭代未完成。
+
+## 双发射 v2 收尾：store 缓冲、双 MUL、crypto 逐拍 trace（均为净零）
+
+- 意图：逐项消除 crypto 的 9 拍开销，并给 matrix 的 4 连乘并行化。
+
+- 实践与测量（全部回退，结论记录在案）：
+  1. **LSU store 缓冲**（store 数据未就绪时停入独立缓冲、不同址 load
+     提前越过、同址 word load 保守串行、prd 匹配的 bypass 解决）：
+     实现正确（四项全过），但四项周期**一分不差**。原因是 crypto 的
+     store 数据（r6，ld1 数据+2 拍）与 ld2 地址（ld1 数据+5 拍）几乎
+     同时就绪，store 缓冲排不进空隙。
+  2. **双 MUL**（每发射口一个 MUL，合并回写 LSU>MUL0>MUL1>ALU1>ALU0）：
+     fib/matrix 全过，matrix 周期不变。matrix 的 4 连乘因 B 连读在
+     SRAM 上串行返回而错峰就绪，两个 MUL 无并行机会。
+  3. **crypto 逐拍 issue trace**（supervisor 入口 0x1c0020f0，循环
+     0x84c~0x85f）：
+     - 实测 30 拍/迭代；循环携带链 = xor(r5)+and+slli+add+ld1(6)+
+       slli+xor+and+slli+add+ld2(6)+mul(2)+add = **24 拍，串行不可压缩**；
+     - 6 拍余量 = 6 条非链指令（srli/st r6/or r6/addi/st r5/bne）各自
+       单拍发射，且其数据几乎都晚 1 拍到位，错过同拍双发窗口（实测
+       issue1 仅 1.05M ≈ 1 次/迭代）。
+     - ld1/ld2 窗口内分别有 4~5 拍空转，但链上指令全依赖 load 数据、
+       无独立指令可填；跨迭代也无法重叠（ld1(N+1) 地址依赖 r5(N)，
+       而 r5(N) 在 ld2(N) 完成后才产生）。
+
+- 结论（硬约束核算）：
+  - crypto 绝对下限 ≈ 24~25 拍/迭代 ⇒ ~26M；即便理想双发也只到
+    4.72+0.43+7+26 ≈ 38.2M，需 ~200MHz 才 <199ms；若 matrix/双发仅
+    持平（现状），则需 crypto ≈25 拍 + ~201MHz，全部压在设计极限上。
+  - 本轮新增证据：4 槽队列、store 缓冲、双 MUL 三个方向全部实测净零，
+    瓶颈确认为「GOAL 锁定的 67MHz/3 拍/iob 变量决定的 6 拍 load-to-use
+    + 串行地址依赖」与「单 LSU 口的 4 次访存串行」，而非发射宽度。
+
+## 追加验证：slot1 直连 LSU（回退）、双 MUL 复核（回退）
+
+- 意图：crypto 逐拍 trace 显示 st r6/st r5/ld2 因「LSU 只允许 slot0」
+  各晚 1 拍，错过同拍双发窗口；改为 XIU1 增加 LSU 口 + 合并请求口
+  （q0 优先）+ BPU2 放行「q0 非访存时 q1 可发射访存」。
+
+- 结果：fib 通过，但 supervisor 的 UART 字节读取协议被破坏——内核
+  READSERIAL 轮询不到后续字节、5 字节脚本被误解析，crypto 无法启动
+  （boot 卡在 0x574~0x579 的 RX 轮询，rx_data 停在 0x1c）。字节 load
+  从 slot1 走合并口后与 URT 的 rx_ready 单请求协议冲突，收益 ~3M 不足
+  以换取 UART 正确性风险，**回退**。
+
+- 双 MUL 复核：与 store 缓冲同因（B 连读在 SRAM 上错峰返回）净零，
+  **回退**。当前工作树 = 2217e60（两槽双发，四项全过）。
+
+## 阶段结论（两轮累计证据）
+
+四项 workload 的周期下限由以下硬约束共同决定，全部被 GOAL.md 锁定：
+1. SRAM 3 拍（RAM_FREQ=67MHz）+ iob=true 变量 ⇒ load-to-use 6 拍；
+2. crypto 两条 load 地址串行依赖 ⇒ 12 拍纯延迟 + 12 拍串行 ALU 链；
+3. 单 LSU 口 ⇒ 每迭代 4 次访存（2 load + 2 store）串行；
+4. matrix 的 B/C 连读在 SRAM 上串行返回，双 MUL/深队列无并行机会。
+实测：单发射 43.89M（232ms@193MHz），双发 v2 46.6M；发射宽度方向
+（每槽填充、4 槽、store 缓冲、双 MUL、slot1-LSU）已验证均无法突破
+串行链。达成 <199ms 仍需在访存系统上缩短串行延迟，且需要同时逼近
+crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥0 扫频）。
