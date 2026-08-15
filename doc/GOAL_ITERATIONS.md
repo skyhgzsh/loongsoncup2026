@@ -300,3 +300,45 @@
   crypto 仍比单发射差 8%/7%。双发射的串行链没有变短，重叠收益被浅队列、
   单 LSU 口与 store→load 同址串行抵消。下一轮继续量化 crypto 循环的
   发射/阻塞分布，逐项消除双发射开销（IPC 统计已加）。
+
+## 双发射 v2 深挖：四槽队列、回滚、瓶颈定位（继续上一轮）
+
+- 意图：crypto 33.56M 中 `front_stall`/`q0_block` 各 ~10.5M 拍，怀疑
+  两槽队列太浅；按 DUALISSUE2.md 原设计补 4 槽队列 + 16 深 undo FIFO +
+  分支 checkpoint 回滚，预期隐藏下一轮迭代的 prologue 改名。
+
+- 分析：
+  1. BPU2 4 槽 + 每槽填充 + 顺序压实；q1 仅当 q0 非分支且非 flush 拍
+     发射（防止年轻指令在分支 flush 同拍进入执行单元）。
+  2. RAU2：每次有 rd 的改名压 (ard, old_prd) 入 16 深环；分支改名记
+     水位 checkpoint（最多 6 个，覆盖 4 槽 + 已发射未 retire 的头部）；
+     被采取时逐拍回弹、RAT 恢复、prd 回 FLT 尾、RFU 反转就绪 toggle。
+
+- 实践与发现的 bug（逐个修复并验证）：
+  1. undo 环指针不回绕 → 改为 4-bit 环；
+  2. restore 与 writeback 在 FLT 单空位时同槽冲撞 → restore 改推 tail；
+  3. port0 无 rd 而 port1 有 rd 时 head 多走一格 → 计数失配；
+  4. **checkpoint 槽位溢出**：分支在发射后、retire 前仍占一个
+     checkpoint，4 槽队列可在 5 个分支在途时写越界 → CP_CNT=6；
+  5. **flush 同拍 XIU1 仍发射**：XIU1 无 flush 门控，年轻指令在分支
+     flush 拍写入 WBU，泄漏错误路径写回（toggle 失配死锁）→ BPU2 两个
+     发射口都加 `!flush`。
+
+- 功能/性能（修完 1-5 后）：fib、stream、crypto 全过，四槽结果与两槽
+  **完全相同**（crypto 33,555,700、issue0=22.02M/issue1=1.05M、
+  front_stall=10.49M 一分不差）：
+  - 结论：crypto 的瓶颈不是队列深度，而是 **WAR（目标寄存器前序写回
+    未完成）+ 串行携带链**；扩队列无收益，已回退到两槽版本（13e8b95）。
+  - cache 命中率实测：crypto 16KB cache 命中 2/2,097,189（≈0%）——
+    “加快命中”对 crypto 无效；SRAM 3 拍 + IOB 的 6 拍 load-to-use 被
+    串行地址依赖锁定，两条 load 无法并行。
+  - store 提前发射后，store 在 LSU 请求槽停留至 data 就绪，实测只把
+    ld2 推迟约 2 拍/迭代（crypto data 与 ld2 地址几乎同时就绪）。
+
+- 现状（诚实评估）：
+  - 单发射基线 43,892,461 拍 @193.0MHz ≈ 232ms；双发射 v2 当前
+    46.6M（stream 4.72M/mixed 0.44M/matrix 7.87M/crypto 33.56M），
+    四项功能全过但**未超过单发射**（crypto IPC 0.69 vs 单发射 0.73）。
+  - 199ms 需要 ~37.5~38M 拍 @196MHz；差距 ~9M 拍，集中在 crypto 的
+    两条串行 load（12 拍）与 matrix 的 8 连读，需要访存系统层面的
+    并行/缓存命中加速，风险高、本迭代未完成。
