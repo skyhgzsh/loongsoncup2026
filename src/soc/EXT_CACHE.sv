@@ -35,6 +35,13 @@ module EXT_CACHE (
     output WBU_t     CACHE_LSU_data,
     input  logic     LSU_CACHE_ready,
 
+    // Split presentation of the two response sources so the LSU's writeback
+    // merge mux does not have to compose the cache's own 2:1 select first:
+    // CACHE_MEM carries the SRAM response, CACHE_LSU carries the hit FIFO
+    // head.  The two are mutually exclusive (SRAM wins when both exist).
+    output logic     CACHE_MEM_valid,
+    output WBU_t     CACHE_MEM_data,
+
     output logic     CACHE_RAM_valid,
     output XIU_LSU_t CACHE_RAM_data,
     input  logic     RAM_CACHE_ready,
@@ -199,13 +206,20 @@ module EXT_CACHE (
         store_shake = shake && (is_stw || is_stb);
 
         // Tag-free SRAM request path: every request forwards immediately.
-        CACHE_RAM_valid = shake;
+        // Present the request to RAM without the RAM-ready round trip: the
+        // SRAM controller gates its own capture with hold_full/direct, so
+        // hold1_valid no longer has to travel cache->RAM inside the
+        // req_be_n enable path.  The local capacity qualifiers still stop
+        // presentation before the pend/hit bookkeeping can desynchronize.
+        CACHE_RAM_valid = LSU_CACHE_valid && h_ok_q && p_ok_q;
         CACHE_RAM_data  = LSU_CACHE_data;
 
         ram_shake = RAM_CACHE_valid && CACHE_RAM_ready;
 
-        CACHE_LSU_valid = ram_present || h_valid[0];
-        CACHE_LSU_data  = ram_present ? RAM_CACHE_data : h_w[0];
+        CACHE_MEM_valid = ram_present;
+        CACHE_MEM_data  = RAM_CACHE_data;
+        CACHE_LSU_valid = h_valid[0] && !ram_present;
+        CACHE_LSU_data  = h_w[0];
 
         push_now = shake && (is_ldb || is_ldw);
         fresh_hit = fresh_q_valid && tag_q[TAG_W] &&

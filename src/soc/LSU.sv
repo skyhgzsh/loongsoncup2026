@@ -222,6 +222,8 @@ module LSU (
     logic     ext_xiu_req_ready;
     logic     ext_xiu_rsp_valid;
     WBU_t     ext_xiu_rsp_data;
+    logic     ext_mem_rsp_valid;
+    WBU_t     ext_mem_rsp_data;
     logic     ext_xiu_rsp_ready;
 
     logic     ext_cache_req_valid;
@@ -327,6 +329,8 @@ module LSU (
         .CACHE_LSU_valid(ext_xiu_rsp_valid),
         .CACHE_LSU_data (ext_xiu_rsp_data),
         .LSU_CACHE_ready(ext_xiu_rsp_ready),
+        .CACHE_MEM_valid(ext_mem_rsp_valid),
+        .CACHE_MEM_data (ext_mem_rsp_data),
         .CACHE_RAM_valid(ext_cache_req_valid),
         .CACHE_RAM_data (ext_cache_req_data),
         .RAM_CACHE_ready(ext_cache_req_ready),
@@ -535,12 +539,17 @@ module LSU (
     // buffer.  The selected source receives ready; all other sources
     // retain their response until a later cycle.
     always_comb begin
-        wbu_in_valid = bse_xiu_rsp_valid || ext_xiu_rsp_valid || urt_xiu_rsp_valid;
-        wbu_in_data = bse_xiu_rsp_valid ? bse_xiu_rsp_data : ext_xiu_rsp_valid ? ext_xiu_rsp_data : urt_xiu_rsp_data;
+        wbu_in_valid = bse_xiu_rsp_valid || ext_mem_rsp_valid ||
+                       ext_xiu_rsp_valid || urt_xiu_rsp_valid;
+        wbu_in_data = bse_xiu_rsp_valid ? bse_xiu_rsp_data :
+                      ext_mem_rsp_valid ? ext_mem_rsp_data :
+                      ext_xiu_rsp_valid ? ext_xiu_rsp_data :
+                      urt_xiu_rsp_data;
         wbu_in_ready = !skd_wbu_valid;
         bse_xiu_rsp_ready = wbu_in_ready;
         ext_xiu_rsp_ready = wbu_in_ready && !bse_xiu_rsp_valid;
-        urt_xiu_rsp_ready = wbu_in_ready && !bse_xiu_rsp_valid && !ext_xiu_rsp_valid;
+        urt_xiu_rsp_ready = wbu_in_ready && !bse_xiu_rsp_valid &&
+                            !ext_mem_rsp_valid && !ext_xiu_rsp_valid;
 
         LSU_WBU_valid = reg_wbu_valid;
         LSU_WBU_data  = reg_wbu_data;
@@ -554,6 +563,7 @@ module LSU (
         // term.
         wbu_nxt = skd_wbu_valid ? skd_wbu_data :
                   bse_xiu_rsp_valid ? bse_xiu_rsp_data :
+                  ext_mem_rsp_valid ? ext_mem_rsp_data :
                   ext_xiu_rsp_valid ? ext_xiu_rsp_data :
                   urt_xiu_rsp_valid ? urt_xiu_rsp_data : '0;
     end
