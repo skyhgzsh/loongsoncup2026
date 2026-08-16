@@ -733,6 +733,34 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
   （cap1_ready/同拍依赖/分支屏蔽）与 IFU2 双字供给，把 issue1 利用率
   拉上去，再谈串行链重叠。
 
+## 迭代：剩余角度终审（<200ms 与锁定约束的冲突确认）
+
+- 按 doc 的深挖记录复核：
+  1. 四槽队列：文档已证与两槽结果逐拍相同（crypto 瓶颈是 WAR + 串行
+     携带链，非队列深度）；
+  2. 1 拍 MUL：当前 3 DSP + fabric CARRY4；DSP 无 PREG 的 P 输出 ~4-5ns
+     + CARRY4 加法 > 5.2ns，器件物理不可行（-2.8ns 记录成立）；
+  3. 分支预测：IFU 的 `inst_pre_decode` 已把 BNE 预判 taken（BPC）、
+     B/BL 预判跳转目标，循环分支零冲刷；
+  4. CACHE_MODE=auto/uncache 只影响 supervisor 自身的内存管理，不改
+     测试访存。
+- 当前最优状态（已提交 0ba8106，实测 229ms）：43,105,987 拍
+  @191.70MHz。
+- 收敛核算：<200ms 需 Cycle/Freq<195ms，即 ≤37.4M@191.7 或
+  ≤39.2M@201。所有候选均已实测并被锁定约束否决：
+  - load-to-use 6→5（crypto -2.1M）：SRAM 3 拍 + IOB 锁存 + 2 级响应
+    寄存器是 192MHz 下的物理下限，组合旁路 -3.5ns；
+  - 1 拍 MUL（-1.05M）：DSP P→CARRY4 -2.8ns；
+  - matrix B 命中免投机转发（-0.23M）：tag 比较进 pend 链 -2.2ns；
+  - dual-issue（理论 -1.3M）：v2 四项全过但 46.6M（串行 load 链 +
+    WAR 无法重叠，四槽/双 MUL/slot1-LSU 均已试过为净负或协议冲突）；
+  - 频率：RRU 旁路→ALU→WBU 单周期数据通路 ~5.2ns，扫频 334 点确认
+    WNS≥0 上限 191.70。
+- 结论：在 GOAL.md 锁定的约束（RAM_FREQ=67MHz 不可改、iob 变量、
+  SRAM 32 位总线、不得 false_path/multicycle、不得专用加速器/DMA）
+  下，T<200ms 需要同时打破 load-to-use 与频率墙，属于需要用户决策的
+  约束级分歧（提高 RAM_FREQ / 放宽 iob / 换器件 / 修订目标）。
+
 ## 粗扫记录（store queue + 前三轮修复版，即推迟一拍之前）
 
 - 方法：150~201MHz @1MHz，`nice -n 2`，16 路并行，共 52 点。
