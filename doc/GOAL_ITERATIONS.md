@@ -748,8 +748,10 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
   @191.70MHz。
 - 收敛核算：<200ms 需 Cycle/Freq<195ms，即 ≤37.4M@191.7 或
   ≤39.2M@201。所有候选均已实测并被锁定约束否决：
-  - load-to-use 6→5（crypto -2.1M）：SRAM 3 拍 + IOB 锁存 + 2 级响应
-    寄存器是 192MHz 下的物理下限，组合旁路 -3.5ns；
+  - load-to-use 6→5（实测 -1.27M：crypto -1.05M/-1 拍迭代、matrix
+    -221K、mixed -4K）：SRAM 3 拍 + IOB 锁存 + 2 级响应寄存器是
+    192MHz 下的物理下限，组合旁路把跨片链并成一拍（8.35ns，其中
+    6.77ns 纯布线）→ -3.545ns；
   - 1 拍 MUL（-1.05M）：DSP P→CARRY4 -2.8ns；
   - matrix B 命中免投机转发（-0.23M）：tag 比较进 pend 链 -2.2ns；
   - dual-issue（理论 -1.3M）：v2 四项全过但 46.6M（串行 load 链 +
