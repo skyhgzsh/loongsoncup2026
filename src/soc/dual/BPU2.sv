@@ -6,13 +6,14 @@ import CFG::*;
 import ISA::*;
 import BUS::*;
 
-// Dual-issue unit with a four-slot selective issue queue.
+// Dual-issue unit: a two-slot in-order issue queue.
 //
 // q[0] is the older instruction and may issue to port 0 (ALU0/BJU/LSU).
-// Port 1 selects the oldest ready ALU/MUL from the younger slots.  Loads,
-// stores and branches remain ordered at q[0], and no instruction after a
-// queued branch may issue.  Physical-register readiness prevents a selected
-// instruction from bypassing an unresolved producer.
+// q[1] is the younger and may issue to port 1 (ALU1/MUL) in the same
+// cycle, provided it is ready and is neither a branch nor a memory
+// operation.  A source produced by q[0]'s same-cycle result is simply not
+// resolved yet (no writeback carries that physical register), so the
+// readiness check alone keeps slot 1 from consuming it.
 //
 // Bypass: each parked operand re-resolves its Byp* tag against the live
 // writeback broadcasts every cycle, exactly like the single-issue BPU
@@ -50,10 +51,8 @@ module BPU2 (
     input  logic flush
 );
 
-    logic     q_valid [4];
-    RFU_XIU_t q_data  [4];
-    logic     q_nvalid[4];
-    RFU_XIU_t q_ndata [4];
+    logic     q_valid [2];
+    RFU_XIU_t q_data  [2];
 
     function automatic Rsrc_t resolve_src(input Rsrc_t s);
         resolve_src = s;
@@ -77,96 +76,100 @@ module BPU2 (
         end
     endfunction
 
-    RFU_XIU_t cap[4];
-    logic     cap0_ready;
-    logic     select1_valid;
-    logic [1:0] select1_idx;
-    logic     scan_blocked;
-    logic [2:0] occupancy;
-    integer fill_idx;
+    RFU_XIU_t cap0, cap1;
+    logic     cap0_ready, cap1_ready;
+    logic     cap0_fu_ok, cap1_fu_ok;
 
     always_comb begin
-        for (int i = 0; i < 4; i++) begin
-            cap[i] = q_data[i];
-            cap[i].Rs1 = resolve_src(q_data[i].Rs1);
-            cap[i].Rs2 = resolve_src(q_data[i].Rs2);
-        end
+        cap0 = q_data[0];
+        cap0.Rs1 = resolve_src(q_data[0].Rs1);
+        cap0.Rs2 = resolve_src(q_data[0].Rs2);
+        cap1 = q_data[1];
+        cap1.Rs1 = resolve_src(q_data[1].Rs1);
+        cap1.Rs2 = resolve_src(q_data[1].Rs2);
 
         // A store needs only its address operand here: LSU latches the
         // request and resolves the pending store data through its own
         // writeback bypass, exactly like the single-issue fast path.
-        cap0_ready = q_valid[0] && cap[0].Rs1.byp == BypRdy &&
-                     (q_data[0].Fu == FuLsu || cap[0].Rs2.byp == BypRdy);
+        cap0_ready = q_valid[0] && cap0.Rs1.byp == BypRdy &&
+                     (q_data[0].Fu == FuLsu || cap0.Rs2.byp == BypRdy);
+        cap1_ready = q_valid[1] &&
+                     cap1.Rs1.byp == BypRdy && cap1.Rs2.byp == BypRdy;
 
-        select1_valid = 1'b0;
-        select1_idx   = '0;
-        scan_blocked  = q_valid[0] && q_data[0].Fu == FuBju;
-        for (int i = 1; i < 4; i++) begin
-            if (q_valid[i] && q_data[i].Fu == FuBju) begin
-                scan_blocked = 1'b1;
-            end
-            else if (!scan_blocked && !select1_valid && q_valid[i] &&
-                     (q_data[i].Fu == FuAlu || q_data[i].Fu == FuMul) &&
-                     cap[i].Rs1.byp == BypRdy &&
-                     cap[i].Rs2.byp == BypRdy) begin
-                select1_valid = 1'b1;
-                select1_idx   = i[1:0];
-            end
-        end
+        cap0_fu_ok = IXU0_ready;
+        cap1_fu_ok = IXU1_ready;
 
-        IXU0_valid = cap0_ready && IXU0_ready && !flush;
-        IXU0_data  = cap[0];
-        IXU1_valid = select1_valid && IXU1_ready && !flush;
-        IXU1_data  = cap[select1_idx];
+        IXU0_valid = cap0_ready && cap0_fu_ok;
+        IXU0_data  = cap0;
+        // Port 1 issues only ALU or MUL work.
+        IXU1_valid = cap1_ready && cap1_fu_ok &&
+                     (q_data[1].Fu == FuAlu || q_data[1].Fu == FuMul) &&
+                     !(q_valid[0] && q_data[0].Fu == FuBju);
+        IXU1_data  = cap1;
 
-        occupancy = {2'b0, q_valid[0]} + {2'b0, q_valid[1]} +
-                    {2'b0, q_valid[2]} + {2'b0, q_valid[3]};
-        BPU_RFU_ready  = !flush && occupancy < 4 &&
-                         !(|{q_valid[0] && q_data[0].Fu == FuBju,
-                             q_valid[1] && q_data[1].Fu == FuBju,
-                             q_valid[2] && q_data[2].Fu == FuBju,
-                             q_valid[3] && q_data[3].Fu == FuBju});
-        BPU_RFU_ready1 = BPU_RFU_ready && occupancy < 3;
+        // Accept at least one instruction whenever any slot is free.  A
+        // full pair fits only when slot 0 is free (slot 1 is then free
+        // too, because entries drain in order).
+        BPU_RFU_ready  = !q_valid[0] || !q_valid[1];
+        BPU_RFU_ready1 = !q_valid[0];
         q0_branch      = q_valid[0] && q_data[0].Fu == FuBju;
     end
 
-    always_comb begin : queue_nxt_comb
-        for (int i = 0; i < 4; i++) begin
-            q_nvalid[i] = 1'b0;
-            q_ndata[i]  = '0;
-        end
-
-        fill_idx = 0;
-        for (int i = 0; i < 4; i++) begin
-            if (q_valid[i] && !(IXU0_valid && i == 0) &&
-                !(IXU1_valid && i == select1_idx)) begin
-                q_nvalid[fill_idx] = 1'b1;
-                q_ndata[fill_idx]  = cap[i];
-                fill_idx = fill_idx + 1;
-            end
-        end
-
-        if (RFU_BPU_valid0 && fill_idx < 4) begin
-            q_nvalid[fill_idx] = 1'b1;
-            q_ndata[fill_idx]  = RFU_BPU_data0;
-            fill_idx = fill_idx + 1;
-        end
-        if (RFU_BPU_valid1 && fill_idx < 4) begin
-            q_nvalid[fill_idx] = 1'b1;
-            q_ndata[fill_idx]  = RFU_BPU_data1;
-        end
-    end
-
     always_ff @(posedge clk) begin
-        if (rst || flush) begin
-            for (int i = 0; i < 4; i++) begin
-                q_valid[i] <= 1'b0;
-            end
+        if (rst) begin
+            q_valid[0] <= 1'b0;
+            q_valid[1] <= 1'b0;
         end
         else begin
-            for (int i = 0; i < 4; i++) begin
-                q_valid[i] <= q_nvalid[i];
-                q_data[i]  <= q_ndata[i];
+            // Re-store the re-resolved operands every cycle so a source
+            // that becomes ready through the writeback broadcast stays
+            // resolved after its producer's broadcast moves on.
+            q_data[0].Rs1 <= cap0.Rs1;
+            q_data[0].Rs2 <= cap0.Rs2;
+            q_data[1].Rs1 <= cap1.Rs1;
+            q_data[1].Rs2 <= cap1.Rs2;
+
+            // Drain in program order, then refill the freed slots from the
+            // rename stream (port 0 enters the oldest free slot).
+            if (IXU0_valid && IXU1_valid) begin
+                q_valid[0] <= RFU_BPU_valid0;
+                q_data[0]  <= RFU_BPU_data0;
+                q_valid[1] <= RFU_BPU_valid1;
+                q_data[1]  <= RFU_BPU_data1;
+            end
+            else if (IXU0_valid) begin
+                if (q_valid[1]) begin
+                    q_valid[0] <= 1'b1;
+                    q_data[0]  <= cap1;
+                    q_valid[1] <= RFU_BPU_valid0;
+                    q_data[1]  <= RFU_BPU_data0;
+                end
+                else begin
+                    q_valid[0] <= RFU_BPU_valid0;
+                    q_data[0]  <= RFU_BPU_data0;
+                    q_valid[1] <= RFU_BPU_valid1;
+                    q_data[1]  <= RFU_BPU_data1;
+                end
+            end
+            else if (IXU1_valid) begin
+                q_valid[1] <= RFU_BPU_valid0;
+                q_data[1]  <= RFU_BPU_data0;
+            end
+            else if (!q_valid[0]) begin
+                q_valid[0] <= RFU_BPU_valid0;
+                q_data[0]  <= RFU_BPU_data0;
+                q_valid[1] <= RFU_BPU_valid1;
+                q_data[1]  <= RFU_BPU_data1;
+            end
+            else if (!q_valid[1]) begin
+                q_valid[1] <= RFU_BPU_valid0;
+                q_data[1]  <= RFU_BPU_data0;
+            end
+        end
+        if (!rst) begin
+            if (flush) begin
+                q_valid[0] <= 1'b0;
+                q_valid[1] <= 1'b0;
             end
         end
     end
