@@ -695,6 +695,25 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
   达成 <200ms 的杠杆回到 dual-issue 或 load-to-use 结构缩短，两者均被
   时序墙阻挡。
 
+## 迭代：RAM hold 2→3 深挖（找到 FIFO 压缩 bug；净负，回退）
+
+- 意图：hold_full 停顿（0.68M）是 4 连 load/store 突发反压，尝试把
+  RAM 请求缓冲 2→3。先合并 doc 记录的两处休眠 bug 修复（fast 槽门控
+  捕获 + drop_pop 加 !rsp_valid_q）。
+- 过程：
+  1. 首版（均匀移位 pop+push）→ matrix 确定性死锁；commit trace +
+     逐拍打点定位到 hold_ff 的 pop+push 同拍产生 **v=101 空洞**
+     （hold0/hold2 满、hold1 空）：新请求被塞进尾部而中间留洞，后续
+     请求永远不被派发 → 响应丢失、消费者永停 BypLsu。
+  2. 修正为紧凑 FIFO（pop 后新请求填第一个空槽）→ 功能通过。
+  3. 净效果：matrix **7,286,050 → 7,504,925（+218,875）**；
+     lsu_stall 684,180 → 679,562（几乎不变），SRAM busy 不变。
+- 结论：停顿不是 hold 深度——每迭代 4 次 B 命中投机转发 + 4 C miss +
+  4 C store 共 12 个请求流过 3 项缓冲仍会打满；占位响应还晚 1~2 拍
+  （+219K，与 doc 早前“pend 加深”的观察一致）。**回退**。真正的停顿
+  源是 B 命中的投机转发占请求槽（waited-hit 免转发可消 228K，但 tag
+  比较进 pend 链 -2.2ns，见上一条）。
+
 ## 粗扫记录（store queue + 前三轮修复版，即推迟一拍之前）
 
 - 方法：150~201MHz @1MHz，`nice -n 2`，16 路并行，共 52 点。
