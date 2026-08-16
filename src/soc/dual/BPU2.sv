@@ -99,19 +99,20 @@ module BPU2 (
         cap0_fu_ok = IXU0_ready;
         cap1_fu_ok = IXU1_ready;
 
-        IXU0_valid = cap0_ready && cap0_fu_ok;
+        IXU0_valid = cap0_ready && cap0_fu_ok && !flush;
         IXU0_data  = cap0;
         // Port 1 issues only ALU or MUL work.
         IXU1_valid = cap1_ready && cap1_fu_ok &&
                      (q_data[1].Fu == FuAlu || q_data[1].Fu == FuMul) &&
-                     !(q_valid[0] && q_data[0].Fu == FuBju);
+                     !(q_valid[0] && q_data[0].Fu == FuBju) && !flush;
         IXU1_data  = cap1;
 
-        // Accept at least one instruction whenever any slot is free.  A
-        // full pair fits only when slot 0 is free (slot 1 is then free
-        // too, because entries drain in order).
-        BPU_RFU_ready  = !q_valid[0] || !q_valid[1];
-        BPU_RFU_ready1 = !q_valid[0];
+        // A younger instruction issued through port 1 frees that slot on
+        // this edge, so accept one replacement without changing the older
+        // slot or branch-refill rules.
+        BPU_RFU_ready  = !flush &&
+                         (!q_valid[0] || !q_valid[1] || IXU1_valid);
+        BPU_RFU_ready1 = !flush && !q_valid[0];
         q0_branch      = q_valid[0] && q_data[0].Fu == FuBju;
     end
 
