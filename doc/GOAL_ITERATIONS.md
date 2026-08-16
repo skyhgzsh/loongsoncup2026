@@ -714,6 +714,25 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
   源是 B 命中的投机转发占请求槽（waited-hit 免转发可消 228K，但 tag
   比较进 pend 链 -2.2ns，见上一条）。
 
+## 迭代：dual-issue v2 与新版 LSU 集成（fib 恢复，量化 issue 利用率）
+
+- 前一轮诊断的“fib 卡死 = WBU 1 拍脉冲 vs LSU park 判定”被证伪：真正的
+  原因是 tb_cpu2 误用 supervisor 的 axi_ram.mif 引导，改用
+  `sim/build/fib.mem` 后，**2217e60 原始 dual-issue + 当前 store-queue
+  LSU 无需任何 WBU 协议改动即通过 fib**（fib 值 2,3,5,8,13,21,34,55
+  正确）。BPU2 store 数据就绪门控、RFU2 WBU 消费门控两个实验改动均
+  已回退（后者还会造成 rename↔BPU 循环死锁，因 RFU2 是直通式）。
+- 四项首测（tb_supervisor2，matrix）：**7,865,669**（单发射
+  7,286,050，+8%），与 2217e60 记录一致。新增 IPC 计数：
+  issue0=5,392,316、**issue1=230,404（双发率 4.3%）**、
+  q0_block=2,004,518、front_stall=2,232,609、cache_hit=875,522、
+  miss=903,203（访存行为与单发射一致）。
+- 结论：dual-issue 目前几乎不双发（slot1 仅 4%）；matrix 的 26 指令中
+  12 条访存被锁在 slot0，ALU 指令又依赖同拍访存结果，q0 阻塞 + 前端
+  停顿把 issue 压回 ~1 条/拍。下一步聚焦：slot1 的发射条件
+  （cap1_ready/同拍依赖/分支屏蔽）与 IFU2 双字供给，把 issue1 利用率
+  拉上去，再谈串行链重叠。
+
 ## 粗扫记录（store queue + 前三轮修复版，即推迟一拍之前）
 
 - 方法：150~201MHz @1MHz，`nice -n 2`，16 路并行，共 52 点。
