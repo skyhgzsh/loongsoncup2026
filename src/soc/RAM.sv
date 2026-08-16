@@ -227,7 +227,7 @@ module RAM (
         // preserved.  Skip the cycle a real response also completes to keep
         // the response FIFO to one push per edge.
         drop_pop = !req_busy && !reg_ifu_valid && hold_valid && hold_drop &&
-                   !rsp_valid_q2;
+                   !rsp_valid_q && !rsp_valid_q2;
 
         RAM_ing_ready = !req_busy;
         ing_RAM_shake = ing_RAM_valid && RAM_ing_ready;

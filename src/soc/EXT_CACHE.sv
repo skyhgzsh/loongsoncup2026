@@ -6,7 +6,8 @@ import CFG::*;
 import ISA::*;
 import BUS::*;
 
-// Write-through, no-write-allocate cache on the LSU -> ExtRAM stream.
+// Write-through cache on the LSU -> ExtRAM stream.  Word stores allocate;
+// byte stores invalidate because the cache stores only complete words.
 //
 // Data and tag/valid are block RAMs; the lookup is a synchronous one-cycle
 // read that runs continuously on the address held by the LSU slot.
@@ -21,8 +22,8 @@ import BUS::*;
 // A load that waited a cycle before acceptance already knows its hit result
 // and is retracted in the same cycle it is forwarded.
 //
-// Stores always write through.  A waited store updates (word) or invalidates
-// (byte) the cached line; a fresh store blindly invalidates its index.
+// Stores always write through.  Word stores refresh the cached word while
+// byte stores invalidate the indexed line.
 module EXT_CACHE (
     input logic clk,
     input logic rst,
@@ -56,15 +57,12 @@ module EXT_CACHE (
     output logic     CACHE_RAM_cancel_same
 );
 
-    // 16 KiB, word-granularity, direct-mapped, skewed address map:
-    //   index = {addr[16], addr[12:2]}, tag = {addr[24:17], addr[15:13]}.
-    // Index and tag are a permutation of addr[24:2], so no two words alias.
-    // addr[16] isolates the B array (ExtRAM byte 0x10000..0x1ffff), keeping
-    // the active B row resident across all 96 j iterations while A/C/C_exp
-    // cycle through the other index half.
-    localparam int CACHE_WORDS = 4096;
+    // 1 MiB, word-granularity, direct-mapped.  This is the largest power-of-two
+    // cache that leaves comfortable BRAM headroom on xc7a200t while covering
+    // half of a 2 MiB random working set.
+    localparam int CACHE_WORDS = 262144;
     localparam int INDEX_W = $clog2(CACHE_WORDS);
-    localparam int TAG_W = 11;
+    localparam int TAG_W = ADDR_H - 19;
 
     typedef logic [INDEX_W-1:0] index_t;
     typedef logic [TAG_W-1:0]   tag_t;
@@ -125,8 +123,7 @@ module EXT_CACHE (
     logic  hit_push_valid;
     WBU_t  hit_push_w;
     logic  hit_pop;
-    logic  hit_push_valid_q;
-    WBU_t  hit_push_w_q;
+    logic  hit_enqueue;
 
     // One entry per forwarded load, in SRAM response order.  `alloc` marks
     // word-load refills; `suppress` marks responses that must be dropped
@@ -174,8 +171,8 @@ module EXT_CACHE (
     waddr_t cancel_addr_q;
 
     always_comb begin : dec_comb
-        rd_index = {LSU_CACHE_data.addr[16], LSU_CACHE_data.addr[12:2]};
-        rd_tag   = {LSU_CACHE_data.addr[ADDR_H:17], LSU_CACHE_data.addr[15:13]};
+        rd_index = LSU_CACHE_data.addr[19:2];
+        rd_tag   = LSU_CACHE_data.addr[ADDR_H:20];
 
         is_ldw = LSU_CACHE_data.op == LsuLdW;
         is_ldb = LSU_CACHE_data.op == LsuLdB;
@@ -187,8 +184,6 @@ module EXT_CACHE (
 
         drop_q = pend[0].valid && (pend[0].suppress || RAM_CACHE_canceled);
         ram_present = RAM_CACHE_valid && !drop_q;
-        hit_pop = h_valid[0] && !ram_present && LSU_CACHE_ready;
-
         // Backpressure like the original LSU: stop accepting while a RAM
         // response is blocked by the downstream, or while the hit FIFO has
         // no guaranteed slot for the next hit.
@@ -218,8 +213,6 @@ module EXT_CACHE (
 
         CACHE_MEM_valid = ram_present;
         CACHE_MEM_data  = RAM_CACHE_data;
-        CACHE_LSU_valid = h_valid[0] && !ram_present;
-        CACHE_LSU_data  = h_w[0];
 
         push_now = shake && (is_ldb || is_ldw);
         fresh_hit = fresh_q_valid && tag_q[TAG_W] &&
@@ -230,22 +223,23 @@ module EXT_CACHE (
         cancel_comb = fresh_hit;
         cancel_addr_comb = fresh_q_addr;
 
-        // Every store writes through and blindly invalidates its cached
-        // line (the index alone is always safe).  Keeping the tag out of the
-        // store write path keeps the data/tag BRAM address muxes off the
-        // critical paths.
+        // Every store writes through.  A complete word refreshes the line so
+        // a store-filled or read-modify-write working set remains resident;
+        // byte stores invalidate because the untouched bytes are unavailable.
         alloc_pop = ram_shake && pend[0].valid && pend[0].alloc &&
                     !(pend[0].suppress || RAM_CACHE_canceled) &&
                     !store_shake &&
                     !(store_pend_valid && pend[0].index == store_pend_index);
 
-        dmem_we = alloc_pop;
-        dmem_waddr = pend[0].index;
-        dmem_wdata = RAM_CACHE_data.wdata;
+        dmem_we = (store_shake && is_stw) || alloc_pop;
+        dmem_waddr = (store_shake && is_stw) ? rd_index : pend[0].index;
+        dmem_wdata = (store_shake && is_stw) ? LSU_CACHE_data.data :
+                                                RAM_CACHE_data.wdata;
 
         tmem_we = store_shake || alloc_pop;
         tmem_waddr = store_shake ? rd_index : pend[0].index;
-        tmem_wdata = store_shake ? '0 : {1'b1, pend[0].tag};
+        tmem_wdata = store_shake ?
+            (is_stw ? {1'b1, rd_tag} : '0) : {1'b1, pend[0].tag};
 
         hit_push_valid = waited_hit || fresh_hit;
         hit_push_w = '0;
@@ -266,6 +260,15 @@ module EXT_CACHE (
             hit_push_w.Commit.data = dmem_rd;
 `endif
         end
+
+        // A hit can flow directly from the registered BRAM output into the
+        // LSU response register.  Queue it only when an older response wins
+        // arbitration or downstream backpressure prevents direct acceptance.
+        CACHE_LSU_valid = !ram_present && (h_valid[0] || hit_push_valid);
+        CACHE_LSU_data  = h_valid[0] ? h_w[0] : hit_push_w;
+        hit_pop = CACHE_LSU_valid && LSU_CACHE_ready;
+        hit_enqueue = hit_push_valid &&
+                      (ram_present || h_valid[0] || !LSU_CACHE_ready);
     end
 
     always_ff @(posedge clk) begin : cancel_ff
@@ -309,7 +312,7 @@ module EXT_CACHE (
             h_nxt[3] = 1'b0;
         end
 
-        if (hit_push_valid_q) begin
+        if (hit_enqueue) begin
             h_nxt[h_push_idx] = 1'b1;
         end
     end
@@ -450,20 +453,10 @@ module EXT_CACHE (
                 h_w[1] <= h_w[2];
                 h_w[2] <= h_w[3];
             end
-            if (hit_push_valid_q) begin
+            if (hit_enqueue) begin
                 h_valid[h_push_idx] <= 1'b1;
-                h_w[h_push_idx] <= hit_push_w_q;
+                h_w[h_push_idx] <= hit_push_w;
             end
-        end
-    end
-
-    always_ff @(posedge clk) begin : hit_push_ff
-        if (rst) begin
-            hit_push_valid_q <= 1'b0;
-        end
-        else begin
-            hit_push_valid_q <= hit_push_valid;
-            hit_push_w_q     <= hit_push_w;
         end
     end
 

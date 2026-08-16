@@ -409,12 +409,11 @@ module LSU (
                 reg_fast_valid <= 1'b0;
             end
 
-            // Data is captured unconditionally (validity gates consumption),
-            // with the writeback bypass applied at this edge so a producer
-            // that broadcasts in the same cycle as rename is not lost.
-            reg_fast_data      <= fast_asm;
-            reg_fast_data.Rs2  <= fast_rs2_byp;
-            reg_fast_data.data <= fast_rs2_byp.rdata;
+            if (RFU_LSU_valid) begin
+                reg_fast_data      <= fast_asm;
+                reg_fast_data.Rs2  <= fast_rs2_byp;
+                reg_fast_data.data <= fast_rs2_byp.rdata;
+            end
         end
     end
 

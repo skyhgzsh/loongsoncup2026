@@ -775,3 +775,19 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
 - 结论：布局噪声 ±0.2ns 显著；WNS≥0 点最高约 177~180MHz，相比
   基线甜点 192.3 后退 ~14MHz，正是 park 判定跨单元距离所致；
   已由「推迟一拍」版修复，待复测。
+## Autoresearch 迭代 3：1MiB 字级写分配与命中直通（验证中）
+
+- 意图：当前 crypto 的 2MiB 随机工作集在 16KiB cache 中几乎零命中，
+  matrix 的已有命中又因响应流水过长没有转化为周期收益。用器件剩余 BRAM
+  构建 1MiB 字级 cache，并让同步 BRAM 的命中结果直接进入 LSU 响应寄存器。
+- 分析：1MiB 可覆盖 crypto 工作集的一半；word store 写分配使初始化和
+  RMW 更新保留在 cache，byte store 仍失效。命中与 SRAM 响应冲突或下游
+  阻塞时落入原有四项 FIFO。改变命中时序会唤醒历史并发问题，因此同时
+  修复 RAM 占位响应越序和 LSU fast 槽数据被无条件覆盖。
+- 实践：修改 `EXT_CACHE.sv` 的容量、store 更新和 hit FIFO flow-through，
+  修改 `RAM.sv` 的 `drop_pop` 顺序门控，并让 `LSU.sv` 仅在有效输入时捕获
+  fast 槽数据。lint、fib 与四项 supervisor 均通过。
+- 性能：stream 3,933,516、mixed 374,520、matrix 6,864,036、crypto
+  28,311,960，合计 39,484,032 拍；相对 43,106,050 拍基线减少 3,622,018
+  拍。按 191.70MHz 计算为 210.97ms，尚未达到 199ms。191.70MHz 完整
+  实现由 autoresearch guard 裁决。
