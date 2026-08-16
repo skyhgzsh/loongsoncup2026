@@ -775,12 +775,3 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
 - 结论：布局噪声 ±0.2ns 显著；WNS≥0 点最高约 177~180MHz，相比
   基线甜点 192.3 后退 ~14MHz，正是 park 判定跨单元距离所致；
   已由「推迟一拍」版修复，待复测。
-## Autoresearch 迭代 4：16KiB cache 命中 FIFO 直通（验证中）
-
-- 意图：拆分上一轮大缓存实验，先只验证命中响应缩短是否能独立改善周期并
-  保持 191.70MHz 时序。
-- 分析：保留 16KiB 容量、no-write-allocate 策略及 RAM/LSU 原始逻辑；
-  当没有更老的 SRAM/FIFO 响应且 LSU ready 时，BRAM 命中直接握手，否则
-  写入原四项 FIFO。该修改预计只影响现有 cache hit 的响应延迟。
-- 实践：删除命中入 FIFO 前的额外寄存级，并给 FIFO 增加 flow-through
-  握手。功能、周期和时序待本轮自动验证。

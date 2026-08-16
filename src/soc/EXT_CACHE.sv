@@ -125,7 +125,8 @@ module EXT_CACHE (
     logic  hit_push_valid;
     WBU_t  hit_push_w;
     logic  hit_pop;
-    logic  hit_enqueue;
+    logic  hit_push_valid_q;
+    WBU_t  hit_push_w_q;
 
     // One entry per forwarded load, in SRAM response order.  `alloc` marks
     // word-load refills; `suppress` marks responses that must be dropped
@@ -186,15 +187,16 @@ module EXT_CACHE (
 
         drop_q = pend[0].valid && (pend[0].suppress || RAM_CACHE_canceled);
         ram_present = RAM_CACHE_valid && !drop_q;
+        hit_pop = h_valid[0] && !ram_present && LSU_CACHE_ready;
 
         // Backpressure like the original LSU: stop accepting while a RAM
         // response is blocked by the downstream, or while the hit FIFO has
         // no guaranteed slot for the next hit.
-        // Reserve space for the hit that a newly accepted request may
-        // generate.  The outstanding load count (pend) also bounds RAM's
-        // 4-entry response FIFO: keeping it at most three means at most three
-        // responses can be pending, so the ready path never needs RAM's
-        // cross-module response state.
+        // Reserve space for both an in-flight registered hit push and the
+        // push that a newly accepted request may generate.  The outstanding
+        // load count (pend) also bounds RAM's 4-entry response FIFO: keeping
+        // it at most three means at most three responses can be pending, so
+        // the ready path never needs RAM's cross-module response state.
         // RAM_CACHE_ready already carries the reset gate from the SRAM
         // controller, so no separate !rst term is needed here.
         CACHE_LSU_ready = RAM_CACHE_ready && h_ok_q && p_ok_q;
@@ -216,6 +218,8 @@ module EXT_CACHE (
 
         CACHE_MEM_valid = ram_present;
         CACHE_MEM_data  = RAM_CACHE_data;
+        CACHE_LSU_valid = h_valid[0] && !ram_present;
+        CACHE_LSU_data  = h_w[0];
 
         push_now = shake && (is_ldb || is_ldw);
         fresh_hit = fresh_q_valid && tag_q[TAG_W] &&
@@ -262,12 +266,6 @@ module EXT_CACHE (
             hit_push_w.Commit.data = dmem_rd;
 `endif
         end
-
-        CACHE_LSU_valid = !ram_present && (h_valid[0] || hit_push_valid);
-        CACHE_LSU_data  = h_valid[0] ? h_w[0] : hit_push_w;
-        hit_pop = CACHE_LSU_valid && LSU_CACHE_ready;
-        hit_enqueue = hit_push_valid &&
-                      (ram_present || h_valid[0] || !LSU_CACHE_ready);
     end
 
     always_ff @(posedge clk) begin : cancel_ff
@@ -311,7 +309,7 @@ module EXT_CACHE (
             h_nxt[3] = 1'b0;
         end
 
-        if (hit_enqueue) begin
+        if (hit_push_valid_q) begin
             h_nxt[h_push_idx] = 1'b1;
         end
     end
@@ -452,10 +450,20 @@ module EXT_CACHE (
                 h_w[1] <= h_w[2];
                 h_w[2] <= h_w[3];
             end
-            if (hit_enqueue) begin
+            if (hit_push_valid_q) begin
                 h_valid[h_push_idx] <= 1'b1;
-                h_w[h_push_idx] <= hit_push_w;
+                h_w[h_push_idx] <= hit_push_w_q;
             end
+        end
+    end
+
+    always_ff @(posedge clk) begin : hit_push_ff
+        if (rst) begin
+            hit_push_valid_q <= 1'b0;
+        end
+        else begin
+            hit_push_valid_q <= hit_push_valid;
+            hit_push_w_q     <= hit_push_w;
         end
     end
 
