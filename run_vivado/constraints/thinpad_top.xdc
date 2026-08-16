@@ -231,3 +231,10 @@ set_property MAX_FANOUT 64 [get_nets -of_objects [get_pins -quiet {rst_reg_reg/Q
 # on two different package banks, so one high-fanout tree pays long detours.
 # Replicate the strobe driver for short per-bank trees.
 set_property MAX_FANOUT 16 [get_nets -hier -filter {NAME =~ *ing_RAM_shake*}]
+
+# reg_state[1] gates the RFU/BPU capture enables across the whole issue
+# core (observed fanout ~103); replicate its driver into short local trees.
+set_property MAX_FANOUT 8 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_state_reg[1]/Q}]]
+
+# The BPU issue-valid net likewise drives the execution-unit request muxes.
+set_property MAX_FANOUT 8 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_valid_reg/Q}]]

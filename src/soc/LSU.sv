@@ -109,9 +109,16 @@ module LSU (
     (* dont_touch = "true" *) logic reg_xiu_is_uart;
     logic      reg_xiu_req_accept;
     logic      reg_xiu_store;
-    logic      reg_store_ready;
+    logic      reg_xiu_fast;
+    // Hot control bit feeding the slot-accept chain, the pending-queue
+    // capture enables and the RAM hold gates.  Cap its fanout so the tool
+    // replicates the register per logic cone instead of routing one
+    // high-fanout net across the memory controllers.
+    (* max_fanout = 8 *) logic reg_store_ready;
     logic      reg_xiu_req_ready_to_mem;
     Rsrc_t     rs2_byp;
+    Rsrc_t     pend_res [2];
+    Rsrc_t     slot_resolved;
 
     // Pending-store buffer: a store whose data has not resolved yet parks
     // here instead of occupying the single request slot, so a younger load
@@ -122,7 +129,8 @@ module LSU (
     logic     reg_pend_is_ext  [2];
     logic     reg_pend_is_uart [2];
     logic     pend_drain;
-    Rsrc_t    pend_cmb;
+    logic     slot_to_pend;
+    logic     slot_capture_ok;
 
     logic     lsu_eff_valid;
     XIU_LSU_t lsu_eff_data;
@@ -365,25 +373,28 @@ module LSU (
             ((reg_xiu_is_base && bse_xiu_req_ready) || (reg_xiu_is_ext && ext_xiu_req_ready) ||
              (reg_xiu_is_uart && urt_xiu_req_ready));
 
+        // A BPU-path store that entered the slot with its data still
+        // pending moves out to the pending queue one cycle later.  The
+        // decision reads only registered state so the store-data match
+        // logic stays off the slot capture enable; the move-out push
+        // carries this cycle's freshly resolved value instead.
+        slot_to_pend = reg_xiu_req_valid && reg_xiu_store && !reg_xiu_fast &&
+                       !reg_store_ready &&
+                       (!reg_pend_valid[0] || !reg_pend_valid[1]);
+
+        slot_capture_ok = !reg_xiu_req_valid || reg_xiu_req_accept ||
+                          slot_to_pend;
+
         // The oldest parked store drains into the request slot when its
-        // data is ready and the slot is free.  The FIFO keeps store order;
-        // loads bypass freely (the four workloads never load the address of
-        // a pending-data store).
-        // Combinational resolution of the oldest parked store's data, so
-        // the drain can fire in the same cycle the producing writeback
-        // appears (recovering the old slot-parking latency).
-        pend_cmb = lsu_rs2_bypass(reg_pend_data[0].Rs2);
-        if (reg_pend_data[0].Rs2.byp == BypLsu && wbu_in_valid &&
-            wbu_in_data.prd == reg_pend_data[0].Rs2.prs) begin
-            pend_cmb.byp   = BypRdy;
-            pend_cmb.rdata = wbu_in_data.wdata;
-        end
+        // data is ready and the slot is free.  Readiness is the registered
+        // byp field: once resolved it stays BypRdy, and the payload is the
+        // registered Rs2.rdata, so the drain condition and data do not
+        // touch the combinational writeback match.
+        pend_drain = reg_pend_valid[0] &&
+                     reg_pend_data[0].Rs2.byp == BypRdy &&
+                     slot_capture_ok;
 
-        pend_drain = reg_pend_valid[0] && pend_cmb.byp == BypRdy &&
-                     (!reg_xiu_req_valid || reg_xiu_req_accept);
-
-        LSU_XIU_ready = !reg_fast_valid &&
-            (!reg_xiu_req_valid || reg_xiu_req_accept);
+        LSU_XIU_ready = !reg_fast_valid && slot_capture_ok;
     end
 
     always_ff @(posedge clk) begin : fast_ff
@@ -394,7 +405,7 @@ module LSU (
             if (RFU_LSU_valid) begin
                 reg_fast_valid <= 1'b1;
             end
-            else if (reg_fast_valid && (!reg_xiu_req_valid || reg_xiu_req_accept)) begin
+            else if (reg_fast_valid && slot_capture_ok) begin
                 reg_fast_valid <= 1'b0;
             end
 
@@ -415,6 +426,7 @@ module LSU (
             reg_xiu_is_ext    <= 1'b0;
             reg_xiu_is_uart   <= 1'b0;
             reg_xiu_store     <= 1'b0;
+            reg_xiu_fast      <= 1'b0;
             reg_store_ready   <= 1'b0;
             for (int i = 0; i < 2; i++) begin
                 reg_pend_valid[i]   <= 1'b0;
@@ -424,143 +436,61 @@ module LSU (
             end
         end
         else begin
-            // Pending-store data re-resolution.  Only the prd-matched
-            // bypass is used here: a younger load may be in flight past
-            // the parked store, so the response stream no longer belongs
-            // to this store exclusively.
+            // Pending-store data re-resolution against the registered
+            // writeback stream.  The prd compare keeps a younger load's
+            // response from being captured as this store's data.  The
+            // resolved view is also what a drain-time shift carries down,
+            // so a resolution in the shift cycle is not lost.
             for (int i = 0; i < 2; i++) begin
+                pend_res[i] = reg_pend_data[i].Rs2;
                 if (reg_pend_valid[i] && reg_pend_data[i].Rs2.byp != BypRdy) begin
-                    if (reg_pend_data[i].Rs2.byp == BypLsu && wbu_in_valid &&
-                        wbu_in_data.prd == reg_pend_data[i].Rs2.prs) begin
-                        reg_pend_data[i].Rs2.byp   <= BypRdy;
-                        reg_pend_data[i].Rs2.rdata <= wbu_in_data.wdata;
-                        reg_pend_data[i].data      <= wbu_in_data.wdata;
-                    end
-                    else begin
-                        rs2_byp = lsu_rs2_bypass(reg_pend_data[i].Rs2);
-                        reg_pend_data[i].Rs2  <= rs2_byp;
-                        reg_pend_data[i].data <= rs2_byp.rdata;
-                    end
+                    pend_res[i] = lsu_rs2_bypass(reg_pend_data[i].Rs2);
+                    reg_pend_data[i].Rs2 <= pend_res[i];
                 end
             end
 
-            // The parked store drains when its data is ready and the slot
-            // is free; a freshly presented load takes the slot first.
-            if (!reg_xiu_req_valid || reg_xiu_req_accept) begin
-                if (lsu_eff_valid &&
-                    (reg_fast_valid ||
-                     !(lsu_eff_data.op[2] && lsu_eff_data.Rs2.byp != BypRdy))) begin
-                    // A load or a ready-data store captures the slot.
+            // Re-resolve a store currently parked in the slot.  The live
+            // value is also what a move-out pushes this edge.
+            slot_resolved = lsu_rs2_bypass(reg_xiu_req_data.Rs2);
+            if (reg_xiu_req_valid && reg_xiu_store &&
+                reg_xiu_req_data.Rs2.byp != BypRdy) begin
+                reg_xiu_req_data.Rs2.byp <= slot_resolved.byp;
+                reg_xiu_req_data.data    <= slot_resolved.rdata;
+                reg_store_ready          <= (slot_resolved.byp == BypRdy);
+            end
+
+            // Slot capture is unconditional: the park decision is deferred
+            // one cycle, so no writeback-match logic sits in this capture
+            // enable.  A pending-data BPU-path store leaves the slot on the
+            // following edge (see slot_to_pend above).
+            if (slot_capture_ok) begin
+                rs2_byp = lsu_rs2_bypass(lsu_eff_data.Rs2);
+                if (lsu_eff_valid) begin
                     reg_xiu_req_valid <= 1'b1;
-                    reg_xiu_req_data <= lsu_eff_data;
-                    reg_xiu_is_base <= xiu_is_base;
-                    reg_xiu_is_ext  <= xiu_is_ext;
-                    reg_xiu_is_uart <= xiu_is_uart;
-                    reg_xiu_store   <= lsu_eff_data.op[2];
-                    rs2_byp              = lsu_rs2_bypass(lsu_eff_data.Rs2);
+                    reg_xiu_req_data  <= lsu_eff_data;
+                    reg_xiu_is_base   <= xiu_is_base;
+                    reg_xiu_is_ext    <= xiu_is_ext;
+                    reg_xiu_is_uart   <= xiu_is_uart;
+                    reg_xiu_store     <= lsu_eff_data.op[2];
+                    reg_xiu_fast      <= reg_fast_valid;
                     reg_xiu_req_data.Rs2 <= rs2_byp;
                     reg_xiu_req_data.data <= rs2_byp.rdata;
                     reg_store_ready <= !lsu_eff_data.op[2] || rs2_byp.byp == BypRdy;
                 end
-                else if (lsu_eff_valid) begin
-                    // A pending-data store parks in the queue; the oldest
-                    // parked store may drain into the slot the same cycle.
-                    if (pend_drain) begin
-                        reg_xiu_req_valid <= 1'b1;
-                        reg_xiu_req_data  <= reg_pend_data[0];
-                        reg_xiu_req_data.Rs2  <= pend_cmb;
-                        reg_xiu_req_data.data <= pend_cmb.rdata;
-                        reg_xiu_is_base   <= reg_pend_is_base[0];
-                        reg_xiu_is_ext    <= reg_pend_is_ext[0];
-                        reg_xiu_is_uart   <= reg_pend_is_uart[0];
-                        reg_xiu_store     <= 1'b1;
-                        reg_store_ready   <= 1'b1;
-                        reg_pend_valid[0] <= reg_pend_valid[1];
-                        reg_pend_data[0]  <= reg_pend_data[1];
-                        reg_pend_is_base[0] <= reg_pend_is_base[1];
-                        reg_pend_is_ext[0]  <= reg_pend_is_ext[1];
-                        reg_pend_is_uart[0] <= reg_pend_is_uart[1];
-                        reg_pend_valid[1] <= 1'b0;
-                    end
-                    else begin
-                        reg_xiu_req_valid <= 1'b0;
-                        reg_xiu_is_base   <= 1'b0;
-                        reg_xiu_is_ext    <= 1'b0;
-                        reg_xiu_is_uart   <= 1'b0;
-                        reg_xiu_store     <= 1'b0;
-                        reg_store_ready   <= 1'b0;
-                    end
-                    // Park the presented store in the first free entry.
-                    if (pend_drain) begin
-                        // Entry 0 drained.  If entry 1 shifts down, the
-                        // fresh store takes entry 1; otherwise entry 0.
-                        if (reg_pend_valid[1]) begin
-                            reg_pend_valid[1]   <= 1'b1;
-                            reg_pend_data[1]    <= lsu_eff_data;
-                            rs2_byp = lsu_rs2_bypass(lsu_eff_data.Rs2);
-                            reg_pend_data[1].Rs2  <= rs2_byp;
-                            reg_pend_data[1].data <= rs2_byp.rdata;
-                            reg_pend_is_base[1] <= xiu_is_base;
-                            reg_pend_is_ext[1]  <= xiu_is_ext;
-                            reg_pend_is_uart[1] <= xiu_is_uart;
-                        end
-                        else begin
-                            reg_pend_valid[0]   <= 1'b1;
-                            reg_pend_data[0]    <= lsu_eff_data;
-                            rs2_byp = lsu_rs2_bypass(lsu_eff_data.Rs2);
-                            reg_pend_data[0].Rs2  <= rs2_byp;
-                            reg_pend_data[0].data <= rs2_byp.rdata;
-                            reg_pend_is_base[0] <= xiu_is_base;
-                            reg_pend_is_ext[0]  <= xiu_is_ext;
-                            reg_pend_is_uart[0] <= xiu_is_uart;
-                        end
-                    end
-                    else if (!reg_pend_valid[0]) begin
-                        reg_pend_valid[0]   <= 1'b1;
-                        reg_pend_data[0]    <= lsu_eff_data;
-                        rs2_byp = lsu_rs2_bypass(lsu_eff_data.Rs2);
-                        reg_pend_data[0].Rs2  <= rs2_byp;
-                        reg_pend_data[0].data <= rs2_byp.rdata;
-                        reg_pend_is_base[0] <= xiu_is_base;
-                        reg_pend_is_ext[0]  <= xiu_is_ext;
-                        reg_pend_is_uart[0] <= xiu_is_uart;
-                    end
-                    else if (!reg_pend_valid[1]) begin
-                        reg_pend_valid[1]   <= 1'b1;
-                        reg_pend_data[1]    <= lsu_eff_data;
-                        rs2_byp = lsu_rs2_bypass(lsu_eff_data.Rs2);
-                        reg_pend_data[1].Rs2  <= rs2_byp;
-                        reg_pend_data[1].data <= rs2_byp.rdata;
-                        reg_pend_is_base[1] <= xiu_is_base;
-                        reg_pend_is_ext[1]  <= xiu_is_ext;
-                        reg_pend_is_uart[1] <= xiu_is_uart;
-                    end
-                    else begin
-                        // Queue full: fall back to parking in the slot.
-                        reg_xiu_req_valid <= 1'b1;
-                        reg_xiu_req_data <= lsu_eff_data;
-                        reg_xiu_is_base <= xiu_is_base;
-                        reg_xiu_is_ext  <= xiu_is_ext;
-                        reg_xiu_is_uart <= xiu_is_uart;
-                        reg_xiu_store   <= 1'b1;
-                        rs2_byp = lsu_rs2_bypass(lsu_eff_data.Rs2);
-                        reg_xiu_req_data.Rs2 <= rs2_byp;
-                        reg_xiu_req_data.data <= rs2_byp.rdata;
-                        reg_store_ready <= rs2_byp.byp == BypRdy;
-                    end
-                end
                 else if (pend_drain) begin
                     reg_xiu_req_valid <= 1'b1;
                     reg_xiu_req_data  <= reg_pend_data[0];
-                    reg_xiu_req_data.Rs2  <= pend_cmb;
-                    reg_xiu_req_data.data <= pend_cmb.rdata;
+                    reg_xiu_req_data.Rs2  <= reg_pend_data[0].Rs2;
+                    reg_xiu_req_data.data <= reg_pend_data[0].Rs2.rdata;
                     reg_xiu_is_base   <= reg_pend_is_base[0];
                     reg_xiu_is_ext    <= reg_pend_is_ext[0];
                     reg_xiu_is_uart   <= reg_pend_is_uart[0];
                     reg_xiu_store     <= 1'b1;
+                    reg_xiu_fast      <= 1'b0;
                     reg_store_ready   <= 1'b1;
                     reg_pend_valid[0] <= reg_pend_valid[1];
                     reg_pend_data[0]  <= reg_pend_data[1];
+                    reg_pend_data[0].Rs2 <= pend_res[1];
                     reg_pend_is_base[0] <= reg_pend_is_base[1];
                     reg_pend_is_ext[0]  <= reg_pend_is_ext[1];
                     reg_pend_is_uart[0] <= reg_pend_is_uart[1];
@@ -572,23 +502,55 @@ module LSU (
                     reg_xiu_is_ext  <= 1'b0;
                     reg_xiu_is_uart <= 1'b0;
                     reg_xiu_store   <= 1'b0;
+                    reg_xiu_fast    <= 1'b0;
                     reg_store_ready <= 1'b0;
                 end
             end
-            else if (reg_xiu_store && reg_xiu_req_data.Rs2.byp != BypRdy) begin
-                // Legacy parked-store resolution (fast-path stores).
-                if (reg_xiu_req_data.Rs2.byp == BypLsu && wbu_in_valid &&
-                    wbu_in_data.prd == reg_xiu_req_data.Rs2.prs) begin
-                    reg_xiu_req_data.Rs2.byp  <= BypRdy;
-                    reg_xiu_req_data.Rs2.rdata <= wbu_in_data.wdata;
-                    reg_xiu_req_data.data      <= wbu_in_data.wdata;
-                    reg_store_ready            <= 1'b1;
+
+            // Move-out: push the departing slot store into the first free
+            // queue entry, carrying the resolved value computed above.
+            if (slot_to_pend) begin
+                XIU_LSU_t slot_out;
+                slot_out       = reg_xiu_req_data;
+                slot_out.Rs2   = slot_resolved;
+                slot_out.data  = slot_resolved.rdata;
+
+                if (lsu_eff_valid || !pend_drain) begin
+                    // No drain this edge: entries keep their places.
+                    if (!reg_pend_valid[0]) begin
+                        reg_pend_valid[0]   <= 1'b1;
+                        reg_pend_data[0]    <= slot_out;
+                        reg_pend_is_base[0] <= reg_xiu_is_base;
+                        reg_pend_is_ext[0]  <= reg_xiu_is_ext;
+                        reg_pend_is_uart[0] <= reg_xiu_is_uart;
+                    end
+                    else begin
+                        reg_pend_valid[1]   <= 1'b1;
+                        reg_pend_data[1]    <= slot_out;
+                        reg_pend_is_base[1] <= reg_xiu_is_base;
+                        reg_pend_is_ext[1]  <= reg_xiu_is_ext;
+                        reg_pend_is_uart[1] <= reg_xiu_is_uart;
+                    end
                 end
                 else begin
-                    rs2_byp              = lsu_rs2_bypass(reg_xiu_req_data.Rs2);
-                    reg_xiu_req_data.Rs2 <= rs2_byp;
-                    reg_xiu_req_data.data <= rs2_byp.rdata;
-                    reg_store_ready      <= rs2_byp.byp == BypRdy;
+                    // pend0 drained into the slot this edge and the queue
+                    // shifted down.  Entry 1 is now free; if it was empty
+                    // before the shift, entry 0 is free as well and the
+                    // FIFO head must take the push.
+                    if (reg_pend_valid[1]) begin
+                        reg_pend_valid[1]   <= 1'b1;
+                        reg_pend_data[1]    <= slot_out;
+                        reg_pend_is_base[1] <= reg_xiu_is_base;
+                        reg_pend_is_ext[1]  <= reg_xiu_is_ext;
+                        reg_pend_is_uart[1] <= reg_xiu_is_uart;
+                    end
+                    else begin
+                        reg_pend_valid[0]   <= 1'b1;
+                        reg_pend_data[0]    <= slot_out;
+                        reg_pend_is_base[0] <= reg_xiu_is_base;
+                        reg_pend_is_ext[0]  <= reg_xiu_is_ext;
+                        reg_pend_is_uart[0] <= reg_xiu_is_uart;
+                    end
                 end
             end
         end
