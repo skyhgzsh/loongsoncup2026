@@ -786,7 +786,7 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
   SRAM/FIFO 响应且 LSU ready 时同拍完成，不向 SRAM 建立请求。功能、周期
   与时序待验证。
 
-## 2026-08-17 续：L0 fill_hit 免转发（已保留，matrix -228K）
+## 2026-08-17 续：L0 fill_hit 免转发（周期 -228K，时序 -2.1ns，已回退）
 
 - 意图：matrix 逐词统计显示每 16B 行的 word1 已由 `fill_hit` 命中（数据来自
   lookup BRAM 行），但仍被转发到 SRAM，白白占用 3 拍带宽；word2/3 则因 L0
@@ -797,8 +797,16 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
   3. 保留文档早前记录的 `drop_pop` 顺序门控修复（`!rsp_valid_q`）。
 - 功能：lint、fib、四项 supervisor 全过，结果正确。
 - 性能（矩阵）：6,629,410 → 6,401,410（-228,000）；stream/mixed/crypto 不变；
-  合计 43,105,987 → **42,220,936**（当前最优周期基线）。
-- 时序：191.70MHz 基线（未含本改动）WNS=-0.387；本改动后的全流程待重扫。
+  合计 43,105,987 → **42,220,936**。
+- 时序：191.70MHz 全流程 **WNS=-2.536ns**（基线 -0.387）。最差路径变为
+  `tmem tag BRAM → pend[1]/[3][alloc]`（7.69ns，8 级 LUT）与
+  `tmem → l0_valid/R`（7.15ns）：把 tag 比较放上 `CACHE_RAM_valid`（SRAM
+  请求路径）的代价与文档早前“waited-hit 免投机转发 -2.2ns”一致。**回退
+  fill_hit 免转发**，只保留 `drop_pop` 顺序门控（时序中性）。
+- 结论：fill-hit 免转发需要 tag 比较进请求路径，当前 192MHz 时序墙下不可用；
+  周期收益 -228K 不足以抵消 -2.1ns。矩阵剩余空间仍在 L0 fill 延迟（word1
+  只能 fill_hit 不能 L0 命中），需要“提前一拍 lookup”而不是请求路径上做
+  tag 比较。
 
 ## 2026-08-17 尝试：cache 字级 store 原地更新（回退）
 

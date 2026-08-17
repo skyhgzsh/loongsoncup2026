@@ -230,19 +230,15 @@ module EXT_CACHE (
 
         store_present = LSU_CACHE_valid && (is_stw || is_stb);
         store_shake = shake && (is_stw || is_stb);
-        l0_miss_shake = push_now && !l0_hit;
+        l0_miss_shake = shake && (is_ldw || is_ldb) && !l0_hit;
         l0_fill_same_line = is_ldw && fresh_q_valid &&
                             ~|(fresh_q_index ^ rd_index) &&
                             ~|(fresh_q_tag ^ rd_tag);
 
-        // Only register-resident L0 or same-line fill hits suppress the
-        // SRAM request; a fill hit is already served from the lookup BRAM
-        // line and must not consume SRAM bandwidth.
-        CACHE_RAM_valid = LSU_CACHE_valid && h_ok_q && p_ok_q && !l0_hit && !fill_hit;
+        // Only the register-resident L0 result suppresses the SRAM request;
+        // L1/fill hits stay speculative and are retracted one cycle later.
+        CACHE_RAM_valid = LSU_CACHE_valid && h_ok_q && p_ok_q && !l0_hit;
         CACHE_RAM_data  = LSU_CACHE_data;
-
-        push_now = CACHE_RAM_valid && RAM_CACHE_ready &&
-                   (is_ldb || is_ldw);
 
         ram_shake = RAM_CACHE_valid && CACHE_RAM_ready;
 
@@ -250,6 +246,9 @@ module EXT_CACHE (
         CACHE_MEM_data  = RAM_CACHE_data;
         CACHE_LSU_valid = h_valid[0] && !ram_present;
         CACHE_LSU_data  = h_w[0];
+
+        push_now = CACHE_RAM_valid && RAM_CACHE_ready &&
+                   (is_ldb || is_ldw);
 
         cancel_comb = fresh_l1_hit;
         cancel_addr_comb = fresh_q_addr;
@@ -430,9 +429,9 @@ module EXT_CACHE (
             fresh_q_responded <= 1'b0;
         end
         else begin
-            fresh_q_valid     <= push_now;
+            fresh_q_valid     <= shake && is_ldw && !l0_hit;
             fresh_q_responded <= fill_hit;
-            if (push_now) begin
+            if (shake && is_ldw && !l0_hit) begin
                 fresh_q_addr  <= LSU_CACHE_data.addr;
                 fresh_q_index <= rd_index;
                 fresh_q_tag   <= rd_tag;
