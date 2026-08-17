@@ -856,3 +856,12 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
   （fill 875,521）但仍转发（避免 tag 比较上请求路径）。
 - 时序：191.70MHz 全流程验证中；预期不把 BRAM tag 比较放上
   `CACHE_RAM_valid`，WNS 应回到 ~-0.39 而非 -2.5。
+
+## 2026-08-17 续：l0_line_valid 只依赖 tag valid 位（时序微修）
+
+- 预读取版 191.70MHz WNS=-0.598，新增最差路径 `tmem tag → l0_line_valid/D`
+  （6 级 LUT，5.65ns）。把 l0 填充分支的行有效使能简化为
+  `tag_q[rd_word][TAG_W]`（tag valid 位），完整 index/tag 比较保留在逐词
+  `l0_valid[bank]` 上，别名/陈旧 tag 不会产生假命中。
+- 功能：lint、matrix 6,401,409（不变）；其余三项待全量回归。
+- 时序：待重扫确认是否回到 ~-0.4 量级。

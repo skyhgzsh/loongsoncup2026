@@ -467,9 +467,12 @@ module EXT_CACHE (
             l0_line_valid <= 1'b0;
             l0_valid <= '0;
         end
-        else if (shake && is_ldw && fill_hit) begin
-            // The line is resident in L1: fill the whole register line now,
-            // so the very next word of the same line hits L0.
+        else if (shake && is_ldw && tag_q[rd_word][TAG_W]) begin
+            // Line tag valid: optimistically fill the register line; the
+            // per-word validity still does the full tag compare, so a stale
+            // or aliased tag cannot produce a false L0 hit.  Keeping the
+            // line-valid enable to the tag-valid bit shortens the critical
+            // path out of the BRAM tag output.
             l0_index <= rd_index;
             l0_tag   <= rd_tag;
             for (int bank = 0; bank < LINE_WORDS; bank++) begin
@@ -479,7 +482,7 @@ module EXT_CACHE (
             end
             l0_line_valid <= 1'b1;
         end
-        else if (shake && is_ldw && !l0_hit && !fill_hit) begin
+        else if (shake && is_ldw && !l0_hit) begin
             l0_line_valid <= 1'b0;
             l0_valid <= '0;
         end
