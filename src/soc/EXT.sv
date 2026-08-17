@@ -17,6 +17,7 @@ module EXT (
 
     input  logic     LSU_CACHE_valid,
     input  XIU_LSU_t LSU_CACHE_data,
+    input  XIU_LSU_t LSU_CACHE_PRE_data,
     output logic     CACHE_LSU_ready,
 
     output logic     CACHE_LSU_valid,
@@ -65,6 +66,7 @@ module EXT (
         .rst,
         .LSU_CACHE_valid(LSU_CACHE_valid),
         .LSU_CACHE_data (LSU_CACHE_data),
+        .LSU_CACHE_PRE_data(LSU_CACHE_PRE_data),
         .CACHE_LSU_ready(CACHE_LSU_ready),
         .CACHE_LSU_valid(CACHE_LSU_valid),
         .CACHE_LSU_data (CACHE_LSU_data),

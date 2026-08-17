@@ -834,3 +834,25 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
   （RRU/XIU/CPU 恢复 HEAD，保留 fill_hit/drop_pop）。
 - 结论：双发方向收益明确（~3M+），但当前实现的稳定性问题未解，暂记为失败，
   后续若重启需从“单结果 WBU + 寄存器化握手”的最小改动开始。
+
+## 2026-08-17 续：提前一拍 lookup（L0 同拍填充，已保留，四项 -228K）
+
+- 意图：逐词统计显示 word1 只能 fill_hit（仍转发 SRAM，白占带宽），word2/3
+  才 L0 命中；根因是 L0 在请求被接受两拍后才填好。把 BRAM lookup 的读地址
+  改为“进入 LSU 槽前一拍”的请求（`LSU_CACHE_PRE_data`），使 `tag_q/dmem_rd`
+  在请求占用槽的当拍就对应它的行，从而在 accept 边沿直接填充 L0。
+- 实践（`src/soc/EXT_CACHE.sv`/`EXT.sv`/`LSU.sv`）：
+  1. 新增 `LSU_CACHE_PRE_data`（LSU 的 `lsu_eff_data`，即下一拍槽内容）；
+  2. `dmem_rd/tag_q` 改用 `pre_index` 读，并新增 `lookup_index_q` 记录该行
+     所属 index；
+  3. `fill_hit` 改为“当前槽请求命中 L1”（全寄存器比较，不依赖 fresh_q）；
+  4. `l0_ff` 在 `shake && is_ldw && fill_hit` 当拍整行填充，真正 miss 才清空；
+  5. 同拍命中请求仍转发 SRAM 但 pend 项直接标 `suppress`，并当拍发 cancel；
+     原 fresh_q 机制停用（lane-0 push 关闭）。
+- 功能：lint、fib、四项 supervisor 全过，结果正确。
+- 性能：stream 3,933,533 / mixed 426,449 / matrix 6,401,409 / crypto
+  31,458,875，合计 **42,220,266**（相对 HEAD -228,670）。matrix 中 word1
+  从 fill_hit 变为 L0 命中（l0 437,760 → 656,640），word0 同拍即知 L1 命中
+  （fill 875,521）但仍转发（避免 tag 比较上请求路径）。
+- 时序：191.70MHz 全流程验证中；预期不把 BRAM tag 比较放上
+  `CACHE_RAM_valid`，WNS 应回到 ~-0.39 而非 -2.5。

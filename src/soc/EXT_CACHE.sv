@@ -29,6 +29,11 @@ module EXT_CACHE (
 
     input  logic     LSU_CACHE_valid,
     input  XIU_LSU_t LSU_CACHE_data,
+    // One-cycle-ahead request (the LSU issue stream before the slot
+    // register).  The BRAM lookup runs on this address so the tag/data are
+    // available in the cycle the request occupies the slot, letting L0 be
+    // filled on the accept edge instead of one cycle later.
+    input  XIU_LSU_t LSU_CACHE_PRE_data,
     output logic     CACHE_LSU_ready,
 
     output logic     CACHE_LSU_valid,
@@ -94,6 +99,10 @@ module EXT_CACHE (
     index_t rd_index;
     tag_t   rd_tag;
     word_t  rd_word;
+    index_t pre_index;
+    tag_t   pre_tag;
+    word_t  pre_word;
+    index_t lookup_index_q;
 
     tline_t tag_q [0:LINE_WORDS-1];
     data_t  dmem_rd [0:LINE_WORDS-1];
@@ -195,17 +204,22 @@ module EXT_CACHE (
         rd_tag   = {LSU_CACHE_data.addr[ADDR_H:17], LSU_CACHE_data.addr[15:14]};
         rd_word  = LSU_CACHE_data.addr[3:2];
 
+        pre_index = {LSU_CACHE_PRE_data.addr[16], LSU_CACHE_PRE_data.addr[13:4]};
+        pre_tag   = {LSU_CACHE_PRE_data.addr[ADDR_H:17], LSU_CACHE_PRE_data.addr[15:14]};
+        pre_word  = LSU_CACHE_PRE_data.addr[3:2];
+
         is_ldw = LSU_CACHE_data.op == LsuLdW;
         is_ldb = LSU_CACHE_data.op == LsuLdB;
         is_stw = LSU_CACHE_data.op == LsuStW;
         is_stb = LSU_CACHE_data.op == LsuStB;
 
-        fresh_l1_hit = fresh_q_valid && tag_q[fresh_q_word][TAG_W] &&
-                       ~|(tag_q[fresh_q_word][TAG_W-1:0] ^ fresh_q_tag);
         l0_hit = is_ldw && l0_line_valid && l0_valid[rd_word] &&
                  ~|(l0_index ^ rd_index) && ~|(l0_tag ^ rd_tag);
-        fill_hit = is_ldw && fresh_l1_hit && tag_q[rd_word][TAG_W] &&
-                   ~|(fresh_q_index ^ rd_index) &&
+        // tag_q/dmem_rd belong to lookup_index_q (the pre-read of the
+        // request that now occupies the slot), so the same-cycle L1 hit is a
+        // register-to-register compare.
+        fill_hit = is_ldw && tag_q[rd_word][TAG_W] &&
+                   ~|(lookup_index_q ^ rd_index) &&
                    ~|(tag_q[rd_word][TAG_W-1:0] ^ rd_tag);
         accept_line_hit = l0_hit || fill_hit;
         current_cache_hit = is_ldw && accept_line_hit;
@@ -250,8 +264,8 @@ module EXT_CACHE (
         push_now = CACHE_RAM_valid && RAM_CACHE_ready &&
                    (is_ldb || is_ldw);
 
-        cancel_comb = fresh_l1_hit;
-        cancel_addr_comb = fresh_q_addr;
+        cancel_comb = shake && is_ldw && fill_hit;
+        cancel_addr_comb = LSU_CACHE_data.addr;
 
         // Every store writes through and invalidates its cached word.  Both
         // word and byte stores also invalidate the whole L0.
@@ -271,15 +285,10 @@ module EXT_CACHE (
         tmem_wword = store_present ? rd_word : pend[0].word;
         tmem_wdata = store_present ? '0 : {1'b1, pend[0].tag};
 
-        hit_push_valid[0] = fresh_l1_hit && !fresh_q_responded;
+        // The same-cycle L1/L0 hit already produces the response entry;
+        // the old one-cycle-later lane-0 push is no longer needed.
+        hit_push_valid[0] = 1'b0;
         hit_push_w[0] = '0;
-        hit_push_w[0].wdata = dmem_rd[fresh_q_word];
-        hit_push_w[0].prd    = fresh_q_w.prd;
-        hit_push_w[0].old_wd = fresh_q_w.old_wd;
-`ifdef SIMU
-        hit_push_w[0].Commit      = fresh_q_w.Commit;
-        hit_push_w[0].Commit.data = hit_push_w[0].wdata;
-`endif
 
         hit_push_valid[1] = shake && current_cache_hit;
 
@@ -375,25 +384,20 @@ module EXT_CACHE (
         if (push_now) begin
             if (!pend_nxt[0].valid) begin
                 push_slot = 2'd0;
-                pend_nxt[0] = {1'b1, is_ldw, 1'b0, rd_index, rd_word, rd_tag};
+                pend_nxt[0] = {1'b1, is_ldw, fill_hit, rd_index, rd_word, rd_tag};
             end
             else if (!pend_nxt[1].valid) begin
                 push_slot = 2'd1;
-                pend_nxt[1] = {1'b1, is_ldw, 1'b0, rd_index, rd_word, rd_tag};
+                pend_nxt[1] = {1'b1, is_ldw, fill_hit, rd_index, rd_word, rd_tag};
             end
             else if (!pend_nxt[2].valid) begin
                 push_slot = 2'd2;
-                pend_nxt[2] = {1'b1, is_ldw, 1'b0, rd_index, rd_word, rd_tag};
+                pend_nxt[2] = {1'b1, is_ldw, fill_hit, rd_index, rd_word, rd_tag};
             end
             else begin
                 push_slot = 2'd3;
-                pend_nxt[3] = {1'b1, is_ldw, 1'b0, rd_index, rd_word, rd_tag};
+                pend_nxt[3] = {1'b1, is_ldw, fill_hit, rd_index, rd_word, rd_tag};
             end
-        end
-
-        if (fresh_l1_hit) begin
-            pend_nxt[ram_shake ? (fresh_q_push_idx - 2'd1) :
-                                 fresh_q_push_idx].suppress = 1'b1;
         end
         // A store aliasing an in-flight refill would put the pre-store value
         // back into the cache; cancel the refill one cycle after the store
@@ -429,22 +433,16 @@ module EXT_CACHE (
             fresh_q_responded <= 1'b0;
         end
         else begin
-            fresh_q_valid     <= shake && is_ldw && !l0_hit;
-            fresh_q_responded <= fill_hit;
-            if (shake && is_ldw && !l0_hit) begin
-                fresh_q_addr  <= LSU_CACHE_data.addr;
-                fresh_q_index <= rd_index;
-                fresh_q_tag   <= rd_tag;
-                fresh_q_word  <= rd_word;
-                fresh_q_push_idx <= push_slot;
-                fresh_q_w     <= '0;
-                fresh_q_w.prd    <= LSU_CACHE_data.prd;
-                fresh_q_w.old_wd <= LSU_CACHE_data.old_wd;
-`ifdef SIMU
-                fresh_q_w.Commit <= LSU_CACHE_data.Commit;
-`endif
-            end
+            // The one-cycle-later fresh mechanism is superseded by the
+            // same-cycle lookup; keep the registers inert.
+            fresh_q_valid     <= 1'b0;
+            fresh_q_responded <= 1'b0;
         end
+    end
+
+    always_ff @(posedge clk) begin : lookup_idx_ff
+        if (rst) lookup_index_q <= '0;
+        else     lookup_index_q <= pre_index;
     end
 
     always_ff @(posedge clk) begin : store_pend_ff
@@ -461,18 +459,6 @@ module EXT_CACHE (
     end
 
     always_ff @(posedge clk) begin : l0_ff
-        // The payload may be captured speculatively even when a younger
-        // request invalidates the line.  Validity still follows the exact
-        // store/miss rules below, while the wide payload CE depends only on
-        // fresh_q_valid instead of the BRAM tag result.
-        if (!rst && fresh_q_valid) begin
-            l0_index <= fresh_q_index;
-            l0_tag <= fresh_q_tag;
-            for (int bank = 0; bank < LINE_WORDS; bank++) begin
-                l0_data[bank] <= dmem_rd[bank];
-            end
-        end
-
         if (rst) begin
             l0_line_valid <= 1'b0;
             l0_valid <= '0;
@@ -481,14 +467,19 @@ module EXT_CACHE (
             l0_line_valid <= 1'b0;
             l0_valid <= '0;
         end
-        else if (fresh_q_valid && (!l0_miss_shake || l0_fill_same_line)) begin
-            l0_line_valid <= fresh_l1_hit;
+        else if (shake && is_ldw && fill_hit) begin
+            // The line is resident in L1: fill the whole register line now,
+            // so the very next word of the same line hits L0.
+            l0_index <= rd_index;
+            l0_tag   <= rd_tag;
             for (int bank = 0; bank < LINE_WORDS; bank++) begin
+                l0_data[bank]  <= dmem_rd[bank];
                 l0_valid[bank] <= tag_q[bank][TAG_W] &&
-                                  ~|(tag_q[bank][TAG_W-1:0] ^ fresh_q_tag);
+                                  ~|(tag_q[bank][TAG_W-1:0] ^ rd_tag);
             end
+            l0_line_valid <= 1'b1;
         end
-        else if (l0_miss_shake) begin
+        else if (shake && is_ldw && !l0_hit && !fill_hit) begin
             l0_line_valid <= 1'b0;
             l0_valid <= '0;
         end
@@ -527,7 +518,7 @@ module EXT_CACHE (
             if (dmem_we && dmem_wword == word_t'(bank)) begin
                 dmem[bank][dmem_waddr] <= dmem_wdata;
             end
-            dmem_rd[bank] <= dmem[bank][rd_index];
+            dmem_rd[bank] <= dmem[bank][pre_index];
         end
     end
 
@@ -536,7 +527,7 @@ module EXT_CACHE (
             if (tmem_we && tmem_wword == word_t'(bank)) begin
                 tmem[bank][tmem_waddr] <= tmem_wdata;
             end
-            tag_q[bank] <= tmem[bank][rd_index];
+            tag_q[bank] <= tmem[bank][pre_index];
         end
     end
 

@@ -305,6 +305,7 @@ module LSU (
         .ext_ram_we_n,
         .LSU_CACHE_valid(ext_xiu_req_valid),
         .LSU_CACHE_data (ext_xiu_req_data),
+        .LSU_CACHE_PRE_data(lsu_eff_data),
         .CACHE_LSU_ready(ext_xiu_req_ready),
         .CACHE_LSU_valid(ext_xiu_rsp_valid),
         .CACHE_LSU_data (ext_xiu_rsp_data),
