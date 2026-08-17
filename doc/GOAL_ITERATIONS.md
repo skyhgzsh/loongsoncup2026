@@ -785,3 +785,41 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
 - 实践：L1 首次命中仍走原 hit_push 寄存器与 FIFO；L0 命中仅在没有更老
   SRAM/FIFO 响应且 LSU ready 时同拍完成，不向 SRAM 建立请求。功能、周期
   与时序待验证。
+
+## 2026-08-17 续：L0 fill_hit 免转发（已保留，matrix -228K）
+
+- 意图：matrix 逐词统计显示每 16B 行的 word1 已由 `fill_hit` 命中（数据来自
+  lookup BRAM 行），但仍被转发到 SRAM，白白占用 3 拍带宽；word2/3 则因 L0
+  命中不转发。把 `fill_hit` 也纳入“免转发”，让 word1 的响应直接走 hit FIFO。
+- 实践（`src/soc/EXT_CACHE.sv`）：
+  1. `CACHE_RAM_valid` 增加 `!fill_hit`；
+  2. `fresh_q_valid`/`l0_miss_shake` 只跟踪真正转发（`push_now`）的请求；
+  3. 保留文档早前记录的 `drop_pop` 顺序门控修复（`!rsp_valid_q`）。
+- 功能：lint、fib、四项 supervisor 全过，结果正确。
+- 性能（矩阵）：6,629,410 → 6,401,410（-228,000）；stream/mixed/crypto 不变；
+  合计 43,105,987 → **42,220,936**（当前最优周期基线）。
+- 时序：191.70MHz 基线（未含本改动）WNS=-0.387；本改动后的全流程待重扫。
+
+## 2026-08-17 尝试：cache 字级 store 原地更新（回退）
+
+- 意图：matrix 的 C 行每次迭代都被 store 失效，下一 k 轮整行 miss；若 word
+  store 更新 dmem/tmem（按 bank 独立 valid）且 L0 同步更新，C 行可驻留。
+- 实践：`dmem_we/tmem_we` 增加 `store_update`；L0 在 store 命中同线时更新
+  word 而非整行失效。
+- 结果：matrix 6,401,377（无收益）——C 行复用间隔 ~2304 次迭代，远超 L1
+  容量/直映驻留；mixed 也不变。**回退**，保留 drop_pop 修复。
+
+## 2026-08-17 尝试：BPU reg+skd 双发（ALU 第二端口）（回退）
+
+- 意图：crypto 30 拍/迭代中有 6 条非链指令独占发射槽；复用 BPU 已有两槽
+  （reg+skd）做 ALU 第二端口，把独立 ALU（srli/or/addi）与链上指令/访存
+  同拍发射，预期 crypto 30→24~25 拍。
+- 实践：RRU 增加 `RRU_IXU1_valid/data` 候选口；XIU 增加第二 ALU 数据通路与
+  双结果 WBU 缓冲；CPU 接线。尝试过 ALU+ALU 限制、双发分支禁用、就绪信号
+  拆分独立组合块等 6 个变体。
+- 结果：fib 通过；mixed 通过；matrix 功能正确但周期 6.4M → **35.3M**，
+  free-list 被耗尽（fltempty≈29.7M），`issue1`/`RRU_IXU1_valid` 恒为 0 仍
+  触发退化，说明新握手在仿真/综合层面存在未定位的反馈问题。**全部回退**
+  （RRU/XIU/CPU 恢复 HEAD，保留 fill_hit/drop_pop）。
+- 结论：双发方向收益明确（~3M+），但当前实现的稳定性问题未解，暂记为失败，
+  后续若重启需从“单结果 WBU + 寄存器化握手”的最小改动开始。
