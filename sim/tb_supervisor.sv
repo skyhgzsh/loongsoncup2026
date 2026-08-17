@@ -122,6 +122,25 @@ module supervisor_tb;
     int unsigned timer_start_cycle;
     int unsigned timer_stop_cycle;
 
+    longint unsigned ext_loads;
+    longint unsigned ext_l0_hits;
+    longint unsigned ext_fill_hits;
+    longint unsigned ext_ram_loads;
+    longint unsigned ext_l1_hits;
+
+    always @(posedge clk) begin
+        if (!rst && timer_started && !timer_stopped) begin
+            if (dut.u_LSU.u_EXT.u_EXT_CACHE.shake &&
+                dut.u_LSU.u_EXT.u_EXT_CACHE.is_ldw) begin
+                ext_loads++;
+                if (dut.u_LSU.u_EXT.u_EXT_CACHE.l0_hit) ext_l0_hits++;
+                if (dut.u_LSU.u_EXT.u_EXT_CACHE.fill_hit) ext_fill_hits++;
+            end
+            if (dut.u_LSU.u_EXT.u_EXT_CACHE.push_now) ext_ram_loads++;
+            if (dut.u_LSU.u_EXT.u_EXT_CACHE.fresh_l1_hit) ext_l1_hits++;
+        end
+    end
+
     always @(posedge clk) begin
         if (rst) begin
             elapsed_cycles <= '0;
@@ -379,6 +398,9 @@ module supervisor_tb;
 
         $display("[SIM] supervisor interval: %0d cycles (reset-to-stop %0d cycles, %0d TX bytes)",
                  timer_stop_cycle - timer_start_cycle, timer_stop_cycle, tx_byte_count);
+        $display("[L0] loads=%0d l0=%0d fill=%0d ram=%0d l1=%0d",
+                 ext_loads, ext_l0_hits, ext_fill_hits,
+                 ext_ram_loads, ext_l1_hits);
         @(negedge clk);
         if (commit_trace_fd != 0) $fclose(commit_trace_fd);
         $finish;

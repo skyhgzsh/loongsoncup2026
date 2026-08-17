@@ -151,18 +151,18 @@ module LSU (
         unique case (rs2.byp)
             BypAlu: begin
                 lsu_rs2_bypass.rdata = ALU_WBU_data.wdata;
-                lsu_rs2_bypass.byp   = ALU_WBU_valid && ALU_WBU_data.prd == rs2.prs ? BypRdy : rs2.byp;
+                lsu_rs2_bypass.byp   = ALU_WBU_valid && (~|(ALU_WBU_data.prd ^ rs2.prs)) ? BypRdy : rs2.byp;
             end
             BypRdy: begin
                 lsu_rs2_bypass.rdata = rs2.rdata;
             end
             BypMul: begin
                 lsu_rs2_bypass.rdata = MUL_WBU_data.wdata;
-                lsu_rs2_bypass.byp   = MUL_WBU_valid && MUL_WBU_data.prd == rs2.prs ? BypRdy : rs2.byp;
+                lsu_rs2_bypass.byp   = MUL_WBU_valid && (~|(MUL_WBU_data.prd ^ rs2.prs)) ? BypRdy : rs2.byp;
             end
             BypLsu: begin
                 lsu_rs2_bypass.rdata = LSU_WBU_data.wdata;
-                lsu_rs2_bypass.byp   = LSU_WBU_valid && LSU_WBU_data.prd == rs2.prs ? BypRdy : rs2.byp;
+                lsu_rs2_bypass.byp   = LSU_WBU_valid && (~|(LSU_WBU_data.prd ^ rs2.prs)) ? BypRdy : rs2.byp;
             end
         endcase
     endfunction
@@ -404,17 +404,13 @@ module LSU (
         else begin
             if (RFU_LSU_valid) begin
                 reg_fast_valid <= 1'b1;
+                reg_fast_data      <= fast_asm;
+                reg_fast_data.Rs2  <= fast_rs2_byp;
+                reg_fast_data.data <= fast_rs2_byp.rdata;
             end
             else if (reg_fast_valid && slot_capture_ok) begin
                 reg_fast_valid <= 1'b0;
             end
-
-            // Data is captured unconditionally (validity gates consumption),
-            // with the writeback bypass applied at this edge so a producer
-            // that broadcasts in the same cycle as rename is not lost.
-            reg_fast_data      <= fast_asm;
-            reg_fast_data.Rs2  <= fast_rs2_byp;
-            reg_fast_data.data <= fast_rs2_byp.rdata;
         end
     end
 
@@ -574,7 +570,7 @@ module LSU (
     WBU_t wbu_in_data;
     logic wbu_in_ready;
     logic reg_wbu_valid;
-    WBU_t reg_wbu_data;
+    (* max_fanout = 8 *) WBU_t reg_wbu_data;
     logic skd_wbu_valid;
     WBU_t skd_wbu_data;
 

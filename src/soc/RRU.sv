@@ -31,6 +31,8 @@ module RRU (
 
     output logic     RRU_IXU_valid,
     output RFU_XIU_t RRU_IXU_data,
+    output logic     RRU_IXU_rs1_ready,
+    output logic     RRU_IXU_rs2_ready,
     input  logic     IXU_RRU_ready,
 
     // Store fast path: a store whose address is resolved at the RFU level
@@ -486,14 +488,19 @@ module RRU (
         imm_low  = {{11{RAU_RFU_data.imm[20]}}, RAU_RFU_data.imm};
         imm_high = {RAU_RFU_data.imm[19:0], 12'b0};
 
-        rs1_valid = RAU_RFU_data.prs1 == 0 || RFU_state[RAU_RFU_data.prs1] == WBU_state[RAU_RFU_data.prs1];
-        rs2_valid = RAU_RFU_data.prs2 == 0 || RFU_state[RAU_RFU_data.prs2] == WBU_state[RAU_RFU_data.prs2];
-        rd_ready  = RAU_RFU_data.prd == 0 || RFU_state[RAU_RFU_data.prd] == WBU_state[RAU_RFU_data.prd];
+        rs1_valid = (~|RAU_RFU_data.prs1) ||
+                    RFU_state[RAU_RFU_data.prs1] == WBU_state[RAU_RFU_data.prs1];
+        rs2_valid = (~|RAU_RFU_data.prs2) ||
+                    RFU_state[RAU_RFU_data.prs2] == WBU_state[RAU_RFU_data.prs2];
+        rd_ready  = (~|RAU_RFU_data.prd) ||
+                    RFU_state[RAU_RFU_data.prd] == WBU_state[RAU_RFU_data.prd];
 
         RFU_input_ready = reg_state[1] && !flush && !skd_RFU_BPU_valid;
 
-        rs1_bypass = WBU_RRU_data.prd != 0 && WBU_RRU_valid && WBU_RRU_data.prd == RAU_RFU_data.prs1;
-        rs2_bypass = WBU_RRU_data.prd != 0 && WBU_RRU_valid && WBU_RRU_data.prd == RAU_RFU_data.prs2;
+        rs1_bypass = |WBU_RRU_data.prd && WBU_RRU_valid &&
+                     (~|(WBU_RRU_data.prd ^ RAU_RFU_data.prs1));
+        rs2_bypass = |WBU_RRU_data.prd && WBU_RRU_valid &&
+                     (~|(WBU_RRU_data.prd ^ RAU_RFU_data.prs2));
 
         res_RFU_BPU_valid = reg_state[1] && !flush && RAU_RFU_valid && rd_ready;
 
@@ -703,9 +710,9 @@ module RRU (
     function automatic RFU_XIU_t rfu_bypass(input RFU_XIU_t v);
         rfu_bypass           = v;
         rfu_bypass.Rs1.rdata = v.Rs1.byp == BypRdy ? v.Rs1.rdata : WBU_RRU_data.wdata;
-        rfu_bypass.Rs1.byp   = WBU_RRU_valid && v.Rs1.prs == WBU_RRU_data.prd ? BypRdy : v.Rs1.byp;
+        rfu_bypass.Rs1.byp   = WBU_RRU_valid && (~|(v.Rs1.prs ^ WBU_RRU_data.prd)) ? BypRdy : v.Rs1.byp;
         rfu_bypass.Rs2.rdata = v.Rs2.byp == BypRdy ? v.Rs2.rdata : WBU_RRU_data.wdata;
-        rfu_bypass.Rs2.byp   = WBU_RRU_valid && v.Rs2.prs == WBU_RRU_data.prd ? BypRdy : v.Rs2.byp;
+        rfu_bypass.Rs2.byp   = WBU_RRU_valid && (~|(v.Rs2.prs ^ WBU_RRU_data.prd)) ? BypRdy : v.Rs2.byp;
     endfunction
 
     always_comb begin : rfu_skd_comb
@@ -750,47 +757,55 @@ module RRU (
     RFU_XIU_t reg_BPU_IXU_cap;
     RFU_XIU_t skd_BPU_IXU_cap;
     (* max_fanout = 12 *) logic [31:0] cap_rs1_rdata;
-    (* max_fanout = 12 *) logic [31:0] cap_rs2_rdata;
+    (* max_fanout = 6 *) logic [31:0] cap_rs2_rdata;
     logic     BPU_IXU_out;
     logic     BPU_IXU_in;
     RFU_XIU_t BPU_IXU_nxt;
 
+    function automatic logic bpu_src_ready(input Rsrc_t src);
+        unique case (src.byp)
+            BypAlu: bpu_src_ready = ALU_WBU_valid &&
+                                    (~|(ALU_WBU_data.prd ^ src.prs));
+            BypRdy: bpu_src_ready = 1'b1;
+            BypMul: bpu_src_ready = MUL_WBU_valid &&
+                                    (~|(MUL_WBU_data.prd ^ src.prs));
+            BypLsu: bpu_src_ready = LSU_WBU_valid &&
+                                    (~|(LSU_WBU_data.prd ^ src.prs));
+        endcase
+    endfunction
+
     // Fu-only bypass: the only source stored into reg/skd.
     function automatic RFU_XIU_t bpu_fu_bypass(input RFU_XIU_t v);
         bpu_fu_bypass = v;
+        bpu_fu_bypass.Rs1.byp = bpu_src_ready(v.Rs1) ? BypRdy : v.Rs1.byp;
+        bpu_fu_bypass.Rs2.byp = bpu_src_ready(v.Rs2) ? BypRdy : v.Rs2.byp;
         unique case (v.Rs1.byp)
             BypAlu: begin
                 bpu_fu_bypass.Rs1.rdata = ALU_WBU_data.wdata;
-                bpu_fu_bypass.Rs1.byp   = ALU_WBU_valid && ALU_WBU_data.prd == v.Rs1.prs ? BypRdy : v.Rs1.byp;
             end
             BypRdy: begin
                 bpu_fu_bypass.Rs1.rdata = v.Rs1.rdata;
             end
             BypMul: begin
                 bpu_fu_bypass.Rs1.rdata = MUL_WBU_data.wdata;
-                bpu_fu_bypass.Rs1.byp   = MUL_WBU_valid && MUL_WBU_data.prd == v.Rs1.prs ? BypRdy : v.Rs1.byp;
             end
             BypLsu: begin
                 bpu_fu_bypass.Rs1.rdata = LSU_WBU_data.wdata;
-                bpu_fu_bypass.Rs1.byp   = LSU_WBU_valid && LSU_WBU_data.prd == v.Rs1.prs ? BypRdy : v.Rs1.byp;
             end
         endcase
 
         unique case (v.Rs2.byp)
             BypAlu: begin
                 bpu_fu_bypass.Rs2.rdata = ALU_WBU_data.wdata;
-                bpu_fu_bypass.Rs2.byp   = ALU_WBU_valid && ALU_WBU_data.prd == v.Rs2.prs ? BypRdy : v.Rs2.byp;
             end
             BypRdy: begin
                 bpu_fu_bypass.Rs2.rdata = v.Rs2.rdata;
             end
             BypMul: begin
                 bpu_fu_bypass.Rs2.rdata = MUL_WBU_data.wdata;
-                bpu_fu_bypass.Rs2.byp   = MUL_WBU_valid && MUL_WBU_data.prd == v.Rs2.prs ? BypRdy : v.Rs2.byp;
             end
             BypLsu: begin
                 bpu_fu_bypass.Rs2.rdata = LSU_WBU_data.wdata;
-                bpu_fu_bypass.Rs2.byp   = LSU_WBU_valid && LSU_WBU_data.prd == v.Rs2.prs ? BypRdy : v.Rs2.byp;
             end
         endcase
     endfunction
@@ -814,6 +829,8 @@ module RRU (
         RRU_IXU_data          = reg_BPU_IXU_cap;
         RRU_IXU_data.Rs1.rdata = cap_rs1_rdata;
         RRU_IXU_data.Rs2.rdata = cap_rs2_rdata;
+        RRU_IXU_rs1_ready = bpu_src_ready(reg_BPU_IXU.Rs1);
+        RRU_IXU_rs2_ready = bpu_src_ready(reg_BPU_IXU.Rs2);
 
         BPU_IXU_out = !reg_BPU_IXU_valid || IXU_RRU_ready;
         BPU_IXU_nxt = skd_BPU_IXU_valid ? skd_BPU_IXU_cap : res_BPU_IXU;

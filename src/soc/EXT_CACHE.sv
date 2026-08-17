@@ -21,8 +21,8 @@ import BUS::*;
 // A load that waited a cycle before acceptance already knows its hit result
 // and is retracted in the same cycle it is forwarded.
 //
-// Stores always write through.  A waited store updates (word) or invalidates
-// (byte) the cached line; a fresh store blindly invalidates its index.
+// Stores always write through and invalidate their L1 word and the
+// register-resident L0 line.
 module EXT_CACHE (
     input logic clk,
     input logic rst,
@@ -56,28 +56,33 @@ module EXT_CACHE (
     output logic     CACHE_RAM_cancel_same
 );
 
-    // 16 KiB, word-granularity, direct-mapped, skewed address map:
-    //   index = {addr[16], addr[12:2]}, tag = {addr[24:17], addr[15:13]}.
-    // Index and tag are a permutation of addr[24:2], so no two words alias.
-    // addr[16] isolates the B array (ExtRAM byte 0x10000..0x1ffff), keeping
-    // the active B row resident across all 96 j iterations while A/C/C_exp
-    // cycle through the other index half.
-    localparam int CACHE_WORDS = 4096;
-    localparam int INDEX_W = $clog2(CACHE_WORDS);
-    localparam int TAG_W = 11;
+    // 32 KiB, 16-byte lines, direct-mapped, skewed address map:
+    //   index = {addr[16], addr[13:4]}, tag = {addr[24:17], addr[15:14]}.
+    // Index, word offset and tag are a permutation of addr[24:2], so no two
+    // words alias.  Four word banks expose the complete line on every lookup.
+    // This is the original 16 KiB index {a16,a12:4} extended upward by a13;
+    // addr[16] still isolates the B array.  The tag is one bit narrower
+    // (10 vs 11) to shorten the tag-compare path.
+    localparam int LINE_WORDS = 4;
+    localparam int CACHE_LINES = 2048;
+    localparam int INDEX_W = $clog2(CACHE_LINES);
+    localparam int TAG_W = 10;
 
     typedef logic [INDEX_W-1:0] index_t;
     typedef logic [TAG_W-1:0]   tag_t;
+    typedef logic [1:0]         word_t;
     typedef logic [TAG_W:0]     tline_t;  // {valid, tag}
 
-    (* ram_style = "block" *) data_t  dmem [0:CACHE_WORDS-1];
-    (* ram_style = "block" *) tline_t tmem [0:CACHE_WORDS-1];
+    (* ram_style = "block" *) data_t  dmem [0:LINE_WORDS-1][0:CACHE_LINES-1];
+    (* ram_style = "block" *) tline_t tmem [0:LINE_WORDS-1][0:CACHE_LINES-1];
 
 `ifdef SIMU
     initial begin
-        for (int i = 0; i < CACHE_WORDS; i++) begin
-            dmem[i] = '0;
-            tmem[i] = '0;
+        for (int bank = 0; bank < LINE_WORDS; bank++) begin
+            for (int i = 0; i < CACHE_LINES; i++) begin
+                dmem[bank][i] = '0;
+                tmem[bank][i] = '0;
+            end
         end
     end
 `endif
@@ -88,17 +93,27 @@ module EXT_CACHE (
     logic   is_stb;
     index_t rd_index;
     tag_t   rd_tag;
+    word_t  rd_word;
 
-    index_t lookup_index;
-    logic   lookup_valid;
-    logic   shake_q;
-    tline_t tag_q;
-    data_t  dmem_rd;
+    tline_t tag_q [0:LINE_WORDS-1];
+    data_t  dmem_rd [0:LINE_WORDS-1];
 
-    logic waited;
-    logic line_hit;
-    logic waited_hit;
+    // One 16-byte register line.  An L1 hit fills all four words and their
+    // validity bits; any L0 miss or store invalidates the whole line.
+    logic [LINE_WORDS-1:0] l0_valid;
+    logic l0_line_valid;
+    index_t l0_index;
+    tag_t l0_tag;
+    data_t l0_data [0:LINE_WORDS-1];
+    logic l0_hit;
+    logic fill_hit;
+    logic accept_line_hit;
+    logic current_cache_hit;
+    logic l0_miss_shake;
+    logic l0_fill_same_line;
+
     logic shake;
+    logic store_present;
     logic store_shake;
 
     // Fresh word load forwarded speculatively; the one-cycle-later lookup
@@ -107,26 +122,29 @@ module EXT_CACHE (
     waddr_t fresh_q_addr;
     index_t fresh_q_index;
     tag_t   fresh_q_tag;
+    word_t  fresh_q_word;
     logic [1:0] fresh_q_push_idx;
+    logic   fresh_q_responded;
     WBU_t   fresh_q_w;
-    logic   fresh_hit;
+    logic   fresh_l1_hit;
 
     // One-cycle-delayed store marker: cancels refills aliased by a younger
     // store using register-to-register compares instead of a combinational
     // scan of the whole pending FIFO.
     logic   store_pend_valid;
     index_t store_pend_index;
+    word_t  store_pend_word;
 
     // Hit response FIFO: at most one hit completes per cycle; the capacity
     // gate below keeps the four slots from ever overflowing.
     logic  h_valid [0:3];
     WBU_t  h_w [0:3];
-    logic  [1:0] h_push_idx;
-    logic  hit_push_valid;
-    WBU_t  hit_push_w;
+    WBU_t  h_w_nxt [0:3];
+    logic  hit_push_valid [0:1];
+    WBU_t  hit_push_w [0:1];
     logic  hit_pop;
-    logic  hit_push_valid_q;
-    WBU_t  hit_push_w_q;
+    logic  hit_push_valid_q [0:1];
+    WBU_t  hit_push_w_q [0:1];
 
     // One entry per forwarded load, in SRAM response order.  `alloc` marks
     // word-load refills; `suppress` marks responses that must be dropped
@@ -136,6 +154,7 @@ module EXT_CACHE (
         logic   alloc;
         logic   suppress;
         index_t index;
+        word_t  word;
         tag_t   tag;
     } pend_t;
 
@@ -159,32 +178,40 @@ module EXT_CACHE (
 
     logic   dmem_we;
     index_t dmem_waddr;
+    word_t  dmem_wword;
     data_t  dmem_wdata;
     logic   tmem_we;
     index_t tmem_waddr;
+    word_t  tmem_wword;
     tline_t tmem_wdata;
 
-    // The cancel request is registered once before leaving the cache, so the
-    // tag compare -> cancel-register path stays local to the cache while the
-    // address compare -> hold_drop path in the RAM controller becomes a
-    // register-to-register path with plenty of slack.
     logic   cancel_comb;
     waddr_t cancel_addr_comb;
     logic   cancel_q;
     waddr_t cancel_addr_q;
 
-    always_comb begin : dec_comb
-        rd_index = {LSU_CACHE_data.addr[16], LSU_CACHE_data.addr[12:2]};
-        rd_tag   = {LSU_CACHE_data.addr[ADDR_H:17], LSU_CACHE_data.addr[15:13]};
+    always_comb begin : hit_comb
+        rd_index = {LSU_CACHE_data.addr[16], LSU_CACHE_data.addr[13:4]};
+        rd_tag   = {LSU_CACHE_data.addr[ADDR_H:17], LSU_CACHE_data.addr[15:14]};
+        rd_word  = LSU_CACHE_data.addr[3:2];
 
         is_ldw = LSU_CACHE_data.op == LsuLdW;
         is_ldb = LSU_CACHE_data.op == LsuLdB;
         is_stw = LSU_CACHE_data.op == LsuStW;
         is_stb = LSU_CACHE_data.op == LsuStB;
 
-        waited   = lookup_valid && !shake_q;
-        line_hit = tag_q[TAG_W] && (tag_q[TAG_W-1:0] == rd_tag);
+        fresh_l1_hit = fresh_q_valid && tag_q[fresh_q_word][TAG_W] &&
+                       ~|(tag_q[fresh_q_word][TAG_W-1:0] ^ fresh_q_tag);
+        l0_hit = is_ldw && l0_line_valid && l0_valid[rd_word] &&
+                 ~|(l0_index ^ rd_index) && ~|(l0_tag ^ rd_tag);
+        fill_hit = is_ldw && fresh_l1_hit && tag_q[rd_word][TAG_W] &&
+                   ~|(fresh_q_index ^ rd_index) &&
+                   ~|(tag_q[rd_word][TAG_W-1:0] ^ rd_tag);
+        accept_line_hit = l0_hit || fill_hit;
+        current_cache_hit = is_ldw && accept_line_hit;
+    end
 
+    always_comb begin : dec_comb
         drop_q = pend[0].valid && (pend[0].suppress || RAM_CACHE_canceled);
         ram_present = RAM_CACHE_valid && !drop_q;
         hit_pop = h_valid[0] && !ram_present && LSU_CACHE_ready;
@@ -199,19 +226,18 @@ module EXT_CACHE (
         // the ready path never needs RAM's cross-module response state.
         // RAM_CACHE_ready already carries the reset gate from the SRAM
         // controller, so no separate !rst term is needed here.
-        CACHE_LSU_ready = RAM_CACHE_ready && h_ok_q && p_ok_q;
         shake = LSU_CACHE_valid && CACHE_LSU_ready;
 
-        waited_hit  = shake && is_ldw && waited && line_hit;
+        store_present = LSU_CACHE_valid && (is_stw || is_stb);
         store_shake = shake && (is_stw || is_stb);
+        l0_miss_shake = shake && (is_ldw || is_ldb) && !l0_hit;
+        l0_fill_same_line = is_ldw && fresh_q_valid &&
+                            ~|(fresh_q_index ^ rd_index) &&
+                            ~|(fresh_q_tag ^ rd_tag);
 
-        // Tag-free SRAM request path: every request forwards immediately.
-        // Present the request to RAM without the RAM-ready round trip: the
-        // SRAM controller gates its own capture with hold_full/direct, so
-        // hold1_valid no longer has to travel cache->RAM inside the
-        // req_be_n enable path.  The local capacity qualifiers still stop
-        // presentation before the pend/hit bookkeeping can desynchronize.
-        CACHE_RAM_valid = LSU_CACHE_valid && h_ok_q && p_ok_q;
+        // Only the register-resident L0 result suppresses the SRAM request;
+        // L1/fill hits stay speculative and are retracted one cycle later.
+        CACHE_RAM_valid = LSU_CACHE_valid && h_ok_q && p_ok_q && !l0_hit;
         CACHE_RAM_data  = LSU_CACHE_data;
 
         ram_shake = RAM_CACHE_valid && CACHE_RAM_ready;
@@ -221,52 +247,54 @@ module EXT_CACHE (
         CACHE_LSU_valid = h_valid[0] && !ram_present;
         CACHE_LSU_data  = h_w[0];
 
-        push_now = shake && (is_ldb || is_ldw);
-        fresh_hit = fresh_q_valid && tag_q[TAG_W] &&
-                    (tag_q[TAG_W-1:0] == fresh_q_tag);
+        push_now = CACHE_RAM_valid && RAM_CACHE_ready &&
+                   (is_ldb || is_ldw);
 
-        // Retract the speculative SRAM read of a hit: same cycle for a
-        // waited load, one cycle later for a fresh load.
-        cancel_comb = fresh_hit;
+        cancel_comb = fresh_l1_hit;
         cancel_addr_comb = fresh_q_addr;
 
-        // Every store writes through and blindly invalidates its cached
-        // line (the index alone is always safe).  Keeping the tag out of the
-        // store write path keeps the data/tag BRAM address muxes off the
-        // critical paths.
+        // Every store writes through and invalidates its cached word.  Both
+        // word and byte stores also invalidate the whole L0.
         alloc_pop = ram_shake && pend[0].valid && pend[0].alloc &&
                     !(pend[0].suppress || RAM_CACHE_canceled) &&
-                    !store_shake &&
-                    !(store_pend_valid && pend[0].index == store_pend_index);
+                    !store_present &&
+                    !(store_pend_valid &&
+                      ~|(pend[0].index ^ store_pend_index));
 
         dmem_we = alloc_pop;
         dmem_waddr = pend[0].index;
+        dmem_wword = pend[0].word;
         dmem_wdata = RAM_CACHE_data.wdata;
 
-        tmem_we = store_shake || alloc_pop;
-        tmem_waddr = store_shake ? rd_index : pend[0].index;
-        tmem_wdata = store_shake ? '0 : {1'b1, pend[0].tag};
+        tmem_we = store_present || alloc_pop;
+        tmem_waddr = store_present ? rd_index : pend[0].index;
+        tmem_wword = store_present ? rd_word : pend[0].word;
+        tmem_wdata = store_present ? '0 : {1'b1, pend[0].tag};
 
-        hit_push_valid = waited_hit || fresh_hit;
-        hit_push_w = '0;
-        hit_push_w.wdata = dmem_rd;
-        if (fresh_hit) begin
-            hit_push_w.prd    = fresh_q_w.prd;
-            hit_push_w.old_wd = fresh_q_w.old_wd;
+        hit_push_valid[0] = fresh_l1_hit && !fresh_q_responded;
+        hit_push_w[0] = '0;
+        hit_push_w[0].wdata = dmem_rd[fresh_q_word];
+        hit_push_w[0].prd    = fresh_q_w.prd;
+        hit_push_w[0].old_wd = fresh_q_w.old_wd;
 `ifdef SIMU
-            hit_push_w.Commit      = fresh_q_w.Commit;
-            hit_push_w.Commit.data = dmem_rd;
+        hit_push_w[0].Commit      = fresh_q_w.Commit;
+        hit_push_w[0].Commit.data = hit_push_w[0].wdata;
 `endif
-        end
-        else begin
-            hit_push_w.prd    = LSU_CACHE_data.prd;
-            hit_push_w.old_wd = LSU_CACHE_data.old_wd;
+
+        hit_push_valid[1] = shake && current_cache_hit;
+
+        hit_push_w[1] = '0;
+        hit_push_w[1].wdata = l0_hit ? l0_data[rd_word] :
+                                      dmem_rd[rd_word];
+        hit_push_w[1].prd    = LSU_CACHE_data.prd;
+        hit_push_w[1].old_wd = LSU_CACHE_data.old_wd;
 `ifdef SIMU
-            hit_push_w.Commit      = LSU_CACHE_data.Commit;
-            hit_push_w.Commit.data = dmem_rd;
+        hit_push_w[1].Commit      = LSU_CACHE_data.Commit;
+        hit_push_w[1].Commit.data = hit_push_w[1].wdata;
 `endif
-        end
     end
+
+    assign CACHE_LSU_ready = RAM_CACHE_ready && h_ok_q && p_ok_q;
 
     always_ff @(posedge clk) begin : cancel_ff
         if (rst) begin
@@ -280,26 +308,12 @@ module EXT_CACHE (
 
     assign CACHE_RAM_cancel      = cancel_q;
     assign CACHE_RAM_cancel_addr = cancel_addr_q;
-    assign CACHE_RAM_cancel_same = waited_hit;
-
-    always_comb begin : hit_push_idx_comb
-        if (!h_valid[0]) begin
-            h_push_idx = 2'd0;
-        end
-        else if (!h_valid[1]) begin
-            h_push_idx = hit_pop ? 2'd0 : 2'd1;
-        end
-        else if (!h_valid[2]) begin
-            h_push_idx = hit_pop ? 2'd1 : 2'd2;
-        end
-        else begin
-            h_push_idx = hit_pop ? 2'd2 : 2'd3;
-        end
-    end
+    assign CACHE_RAM_cancel_same = 1'b0;
 
     always_comb begin : ready_nxt_comb
         for (int i = 0; i < 4; i++) begin
             h_nxt[i] = h_valid[i];
+            h_w_nxt[i] = h_w[i];
         end
 
         if (hit_pop) begin
@@ -307,10 +321,30 @@ module EXT_CACHE (
             h_nxt[1] = h_valid[2];
             h_nxt[2] = h_valid[3];
             h_nxt[3] = 1'b0;
+            h_w_nxt[0] = h_w[1];
+            h_w_nxt[1] = h_w[2];
+            h_w_nxt[2] = h_w[3];
         end
 
-        if (hit_push_valid_q) begin
-            h_nxt[h_push_idx] = 1'b1;
+        for (int lane = 0; lane < 2; lane++) begin
+            if (hit_push_valid_q[lane]) begin
+                if (!h_nxt[0]) begin
+                    h_nxt[0] = 1'b1;
+                    h_w_nxt[0] = hit_push_w_q[lane];
+                end
+                else if (!h_nxt[1]) begin
+                    h_nxt[1] = 1'b1;
+                    h_w_nxt[1] = hit_push_w_q[lane];
+                end
+                else if (!h_nxt[2]) begin
+                    h_nxt[2] = 1'b1;
+                    h_w_nxt[2] = hit_push_w_q[lane];
+                end
+                else begin
+                    h_nxt[3] = 1'b1;
+                    h_w_nxt[3] = hit_push_w_q[lane];
+                end
+            end
         end
     end
 
@@ -320,7 +354,7 @@ module EXT_CACHE (
             p_ok_q <= 1'b1;
         end
         else begin
-            h_ok_q <= !(h_nxt[1] && h_nxt[2]);
+            h_ok_q <= !h_nxt[2];
             p_ok_q <= !(pend_nxt[2].valid && pend_nxt[3].valid);
         end
     end
@@ -341,40 +375,39 @@ module EXT_CACHE (
         if (push_now) begin
             if (!pend_nxt[0].valid) begin
                 push_slot = 2'd0;
-                pend_nxt[0] = {1'b1, is_ldw, waited_hit, rd_index, rd_tag};
+                pend_nxt[0] = {1'b1, is_ldw, 1'b0, rd_index, rd_word, rd_tag};
             end
             else if (!pend_nxt[1].valid) begin
                 push_slot = 2'd1;
-                pend_nxt[1] = {1'b1, is_ldw, waited_hit, rd_index, rd_tag};
+                pend_nxt[1] = {1'b1, is_ldw, 1'b0, rd_index, rd_word, rd_tag};
             end
             else if (!pend_nxt[2].valid) begin
                 push_slot = 2'd2;
-                pend_nxt[2] = {1'b1, is_ldw, waited_hit, rd_index, rd_tag};
+                pend_nxt[2] = {1'b1, is_ldw, 1'b0, rd_index, rd_word, rd_tag};
             end
             else begin
                 push_slot = 2'd3;
-                pend_nxt[3] = {1'b1, is_ldw, waited_hit, rd_index, rd_tag};
+                pend_nxt[3] = {1'b1, is_ldw, 1'b0, rd_index, rd_word, rd_tag};
             end
         end
 
+        if (fresh_l1_hit) begin
+            pend_nxt[ram_shake ? (fresh_q_push_idx - 2'd1) :
+                                 fresh_q_push_idx].suppress = 1'b1;
+        end
         // A store aliasing an in-flight refill would put the pre-store value
         // back into the cache; cancel the refill one cycle after the store
         // was accepted (the alloc_pop gate above covers the same-cycle case).
         if (store_pend_valid) begin
             for (int i = 0; i < 4; i++) begin
-                if (pend_nxt[i].valid && pend_nxt[i].index == store_pend_index) begin
+                if (pend_nxt[i].valid &&
+                    ~|(pend_nxt[i].index ^ store_pend_index) &&
+                    pend_nxt[i].word == store_pend_word) begin
                     pend_nxt[i].alloc = 1'b0;
                 end
             end
         end
 
-        // A fresh speculative read that turned out to be a hit must not
-        // present its SRAM response (retracted reads emit a placeholder that
-        // is dropped here as well).  Its pend entry is the one just pushed
-        // for that load, so the slot is known directly.
-        if (fresh_hit) begin
-            pend_nxt[ram_shake ? (fresh_q_push_idx - 2'd1) : fresh_q_push_idx].suppress = 1'b1;
-        end
     end
 
     always_ff @(posedge clk) begin : pend_ff
@@ -390,27 +423,19 @@ module EXT_CACHE (
         end
     end
 
-    always_ff @(posedge clk) begin : lookup_ff
-        if (rst) begin
-            lookup_valid <= 1'b0;
-            shake_q      <= 1'b0;
-        end
-        else begin
-            lookup_valid <= LSU_CACHE_valid;
-            shake_q      <= shake;
-        end
-    end
-
     always_ff @(posedge clk) begin : fresh_ff
         if (rst) begin
-            fresh_q_valid <= 1'b0;
+            fresh_q_valid     <= 1'b0;
+            fresh_q_responded <= 1'b0;
         end
         else begin
-            fresh_q_valid <= shake && is_ldw && !waited;
-            if (shake && is_ldw && !waited) begin
+            fresh_q_valid     <= shake && is_ldw && !l0_hit;
+            fresh_q_responded <= fill_hit;
+            if (shake && is_ldw && !l0_hit) begin
                 fresh_q_addr  <= LSU_CACHE_data.addr;
                 fresh_q_index <= rd_index;
                 fresh_q_tag   <= rd_tag;
+                fresh_q_word  <= rd_word;
                 fresh_q_push_idx <= push_slot;
                 fresh_q_w     <= '0;
                 fresh_q_w.prd    <= LSU_CACHE_data.prd;
@@ -430,7 +455,42 @@ module EXT_CACHE (
             store_pend_valid <= store_shake;
             if (store_shake) begin
                 store_pend_index <= rd_index;
+                store_pend_word  <= rd_word;
             end
+        end
+    end
+
+    always_ff @(posedge clk) begin : l0_ff
+        // The payload may be captured speculatively even when a younger
+        // request invalidates the line.  Validity still follows the exact
+        // store/miss rules below, while the wide payload CE depends only on
+        // fresh_q_valid instead of the BRAM tag result.
+        if (!rst && fresh_q_valid) begin
+            l0_index <= fresh_q_index;
+            l0_tag <= fresh_q_tag;
+            for (int bank = 0; bank < LINE_WORDS; bank++) begin
+                l0_data[bank] <= dmem_rd[bank];
+            end
+        end
+
+        if (rst) begin
+            l0_line_valid <= 1'b0;
+            l0_valid <= '0;
+        end
+        else if (store_shake) begin
+            l0_line_valid <= 1'b0;
+            l0_valid <= '0;
+        end
+        else if (fresh_q_valid && (!l0_miss_shake || l0_fill_same_line)) begin
+            l0_line_valid <= fresh_l1_hit;
+            for (int bank = 0; bank < LINE_WORDS; bank++) begin
+                l0_valid[bank] <= tag_q[bank][TAG_W] &&
+                                  ~|(tag_q[bank][TAG_W-1:0] ^ fresh_q_tag);
+            end
+        end
+        else if (l0_miss_shake) begin
+            l0_line_valid <= 1'b0;
+            l0_valid <= '0;
         end
     end
 
@@ -441,44 +501,43 @@ module EXT_CACHE (
             end
         end
         else begin
-            if (hit_pop) begin
-                h_valid[0] <= h_valid[1];
-                h_valid[1] <= h_valid[2];
-                h_valid[2] <= h_valid[3];
-                h_valid[3] <= 1'b0;
-                h_w[0] <= h_w[1];
-                h_w[1] <= h_w[2];
-                h_w[2] <= h_w[3];
-            end
-            if (hit_push_valid_q) begin
-                h_valid[h_push_idx] <= 1'b1;
-                h_w[h_push_idx] <= hit_push_w_q;
+            for (int i = 0; i < 4; i++) begin
+                h_valid[i] <= h_nxt[i];
+                h_w[i] <= h_w_nxt[i];
             end
         end
     end
 
     always_ff @(posedge clk) begin : hit_push_ff
         if (rst) begin
-            hit_push_valid_q <= 1'b0;
+            for (int lane = 0; lane < 2; lane++) begin
+                hit_push_valid_q[lane] <= 1'b0;
+            end
         end
         else begin
-            hit_push_valid_q <= hit_push_valid;
-            hit_push_w_q     <= hit_push_w;
+            for (int lane = 0; lane < 2; lane++) begin
+                hit_push_valid_q[lane] <= hit_push_valid[lane];
+                hit_push_w_q[lane] <= hit_push_w[lane];
+            end
         end
     end
 
     always_ff @(posedge clk) begin : dmem_ff
-        if (dmem_we) begin
-            dmem[dmem_waddr] <= dmem_wdata;
+        for (int bank = 0; bank < LINE_WORDS; bank++) begin
+            if (dmem_we && dmem_wword == word_t'(bank)) begin
+                dmem[bank][dmem_waddr] <= dmem_wdata;
+            end
+            dmem_rd[bank] <= dmem[bank][rd_index];
         end
-        dmem_rd <= dmem[rd_index];
     end
 
     always_ff @(posedge clk) begin : tmem_ff
-        if (tmem_we) begin
-            tmem[tmem_waddr] <= tmem_wdata;
+        for (int bank = 0; bank < LINE_WORDS; bank++) begin
+            if (tmem_we && tmem_wword == word_t'(bank)) begin
+                tmem[bank][tmem_waddr] <= tmem_wdata;
+            end
+            tag_q[bank] <= tmem[bank][rd_index];
         end
-        tag_q <= tmem[rd_index];
     end
 
     // Kept in its own process and independent of RAM_CACHE_valid/drop_q,

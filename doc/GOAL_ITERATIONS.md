@@ -775,3 +775,13 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
 - 结论：布局噪声 ±0.2ns 显著；WNS≥0 点最高约 177~180MHz，相比
   基线甜点 192.3 后退 ~14MHz，正是 park 判定跨单元距离所致；
   已由「推迟一拍」版修复，待复测。
+## Autoresearch 迭代 5：L1 命中带回 16B 的单行 L0（验证中）
+
+- 意图：保留 16KiB L1 和原命中响应流水，在 L1 hit 时把完整 16B 行装入
+  寄存器级 L0，使 matrix 四连读的后续 word 避开 BRAM/tag 关键路径。
+- 分析：L1 改为四个独立 word bank，一次同步 lookup 读出完整 16B；每个
+  word 保留独立 valid/tag，避免未填充数据误命中。L0 为单行寄存器，tag
+  mismatch、无效 word 或任意 store 均清空，只有 L1 hit 重新填充。
+- 实践：L1 首次命中仍走原 hit_push 寄存器与 FIFO；L0 命中仅在没有更老
+  SRAM/FIFO 响应且 LSU ready 时同拍完成，不向 SRAM 建立请求。功能、周期
+  与时序待验证。

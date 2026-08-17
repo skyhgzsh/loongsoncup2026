@@ -19,6 +19,8 @@ module XIU (
 
     input  logic     RRU_IXU_valid,
     input  RFU_XIU_t RRU_IXU_data,
+    input  logic     RRU_IXU_rs1_ready,
+    input  logic     RRU_IXU_rs2_ready,
     output logic     IXU_RRU_ready,
 
     output logic XIU_WBU_valid,
@@ -74,7 +76,6 @@ module XIU (
     logic     flush_bcast;
 
     data_t alu_result;
-
     waddr_t lsu_addr;
 
     logic bju_flush;
@@ -83,11 +84,8 @@ module XIU (
     always_comb begin : xiu_comb
         v = RRU_IXU_data;
 
-        // Operands are consumed only when already ready; WBU/Fu bypass is
-        // handled by the BPU capture stage upstream.
-        rs1_ready = v.Rs1.byp == BypRdy;
-        rs2_ready = v.Rs2.byp == BypRdy;
-
+        rs1_ready = RRU_IXU_rs1_ready;
+        rs2_ready = RRU_IXU_rs2_ready;
         operands_ready = rs1_ready && rs2_ready;
 
         is_alu = v.Fu == FuAlu;
@@ -193,8 +191,12 @@ module XIU (
         XIU_MUL_data.Commit.rd = v.ard;
 `endif
 
-        // Memory request through the unified LSU port.
-        XIU_LSU_valid       = issue && is_lsu;
+        // Present LSU requests independently of ready.  Retirement from the
+        // BPU slot still uses the same issue condition, while LSU samples this
+        // payload only when its registered slot is available.  This keeps
+        // LSU_XIU_ready out of the request-valid/data capture cone.
+        XIU_LSU_valid       = !rst && RRU_IXU_valid &&
+                              issue_operands_ready && is_lsu && !flush_bcast;
         XIU_LSU_data        = '0;
         XIU_LSU_data.op     = OpLsu_t'(v.OpSub);
         XIU_LSU_data.be_n   = v.OpSub[1] ? 4'b0000 : ~(4'b0001 << lsu_addr[1:0]);

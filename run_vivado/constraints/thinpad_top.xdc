@@ -238,3 +238,8 @@ set_property MAX_FANOUT 8 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/re
 
 # The BPU issue-valid net likewise drives the execution-unit request muxes.
 set_property MAX_FANOUT 8 [get_nets -of_objects [get_pins -quiet {u_CPU/u_RRU/reg_BPU_IXU_valid_reg/Q}]]
+
+# targeted: replicate L0 hit control nets to shorten l0_tag -> RAM req_addr CE
+set_property MAX_FANOUT 2 [get_nets -hier -filter {NAME =~ *u_EXT/u_EXT_CACHE/l0_hit}]
+set_property MAX_FANOUT 2 [get_nets -hier -filter {NAME =~ *u_EXT/u_EXT_CACHE/l0_valid*}]
+set_property MAX_FANOUT 2 [get_nets -hier -filter {NAME =~ *u_EXT/u_EXT_CACHE/l0_line_valid*}]
