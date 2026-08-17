@@ -881,3 +881,10 @@ crypto 下限与 ~196~201MHz 频率，下一步将聚焦频率与时序（WNS≥
 - 结果：crypto/matrix/stream/mixed 全部不变——ld1 在 RFU 阶段地址链
   （and/slli/add）尚未写回，地址未就绪；matrix 的 LSU 请求槽本身是瓶颈，
   跳过 BPU 不省拍。**回退**（避免 RFU_LSU_valid 增加时序负担）。
+
+## 2026-08-17 hit_push/fill_hit 扇出复制（回退）
+
+- 意图：把 `hit_push_valid_q`/`current_cache_hit`/`fill_hit` 加 MAX_FANOUT 4，
+  缩短 L0 命中决策到 pend 的高扇出路由。
+- 结果：191.70MHz WNS -0.354 → **-0.549**，最差路径变为
+  `reg_xiu_req_data[addr] → RAM hold1_wdata CE`；布局扰动净负。**回退**。
