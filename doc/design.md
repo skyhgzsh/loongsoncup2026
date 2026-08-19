@@ -5,152 +5,322 @@
 ## 1. 简介
 
 本项目是一套包含处理器核心及相关基础设施的完整项目。
-
-该项目包含一个基于LA32R指令集架构的单发射部分乱序处理器，并配套提供了功能验证、性能评估及上板验证等一整套基础设施。
-
-在当前版本下，该处理器可在`200MHz`频率下稳定运行，并在四项性能测试中取得了总计`305ms`的成绩。
+其中，本设计的处理器是一颗基于 LA32R 指令集的单发射六级部分乱序处理器；并配套功能验证、性能评估和上板验证等基础设施用于快速迭代。
 
 ## 2. 处理器核
 
-### 2.1 处理器核简介
+当前处理器设计位于 `src/soc/`，其内包含处理器核的头文件和模块文件。
+
+该设计的最高稳定频率为 `191.7 MHz`。在该频率下，四项 supervisor workload 预计执行耗时为约 43.1M 周期，按 191.7 MHz 折合约 225 ms；在FPGA板上实测记录为 229 ms。
+
+### 2.1 流水线总览
+
+- 前端：`IFU`模块 负责取指、指令缓存和预译码；`RRU`文件内部依次为：
+  - `RAU`模块 负责重命名
+  - `RFU`模块 负责寄存器堆读写
+  - `BPU`模块 负责旁路捕获和发准备；
+- 后端：`XIU`模块 负责具体执行指令并继续分发给其他功能模块：
+  - 其中，ALU算数指令和BJU分支跳转指令直接在 `XIU`模块内部执行完毕
+  - MUL乘法指令另外分发到 `MUL` 乘法器
+  - LSU访存指令会在 `XIU`模块 内计算访存地址，并将请求发送到 `LSU`访存模块
+  - 上述指令执行完毕后，会送到 `RRU` 内的 `WBU`模块。该模块按 `LSU > MUL > ALU` 优先级汇合执行结果，将退休的指令完成写回，并维护空闲列表。
 
 ![处理器设计图](cpu.drawio.svg)
 
-如图所示，本设计可以分为三个板块，四个流水级。
+图的可编辑 drawio 版本为 [cpu.drawio](cpu.drawio)；SVG 与 drawio 均包含模块包含关系、流水线连接和每条连接上传送的数据内容。
 
-前端包含`IFU`取指和`ISU`发射。中端包含`ALU`运算、`MUL`乘法和`LSU`访存三个执行功能单元。后端包含`WBU`写回。访存部分又分为`BSE`、`EXT`和`UART`
+所有流水级之间使用 `BUS.svh` 定义的结构化 valid/ready 接口。
 
-### 2.2 头文件
+在仿真调试中每个在途指令携带一份 `Commit_t`（仅 `SIMU` 下存在），
+其由 `cntr`、`PC`、原始 32 位 `inst`、`NPC`、访存字段 `addr/len/wen/sign`、结果 `data` 和目的架构寄存器 `rd` 组成，
+并在各个模块中更新对应字段的结果，并最终在WBU/LSU中完成提交。
 
-`CFG.svh` 负责全局常量和类型定义，包括位宽、地址空间、UART 基地址、压缩 PC 类型，以及 `SIMU` 下的 `Commit_t` 和 Konata lane 定义。
+### 2.2 公共头文件
 
-`BUS.svh` 统一定义各级之间的结构化 valid/ready 接口，避免信号散落在模块之间。
+#### 2.2.1 CFG.svh
 
-`ISA.svh` 保存指令编码、分类、立即数拼装和译码函数。
+定义全局常量与类型：
 
-当前 RTL 只覆盖个人赛所需的 LA32R 子集，并在 `CPUCFG` 的返回中定义为无Cache设计。
+- 数据宽度 32 位，架构寄存器 32 个，物理寄存器 48 个（自由寄存器 16 个）；
+- 初始 PC 为 `0x1C000000`；BaseRAM 基址 `0x1C000000`，ExtRAM 基址 `0x1C400000`，UART 基址 `0x1F000000`，每块 SRAM 4 MiB；
+- 地址空间总宽 25 位，`PC_t` 为 21 位压缩 PC（`[22:2]`），`pc_ext()` 展开为 `0x1C000000 + {pc, 2'b0}`；
+- `CLK_FREQ` 默认 191.7 MHz（可用 `` `FREQ `` 覆盖），`RAM_FREQ` 为 67 MHz；
+- `SIMU` 下定义 `Commit_t`、`KonataStage_t`、`KonataLane_t` 和 32 个观察 lane。
 
-`filelist.f` 则是综合和仿真都依赖的源码顺序清单。
+#### 2.2.2 BUS.svh
+
+定义各级握手数据结构：
+
+- `IFU_RFU_t`：PC、rs1/rs2/rd、29 位压缩指令和 Commit；
+- `RAU_RFU_t`：物理源寄存器、源类型、`ard/prd/old_wd`、功能单元、子操作、立即数、PC；
+- `RFU_XIU_t`：`Rsrc_t`（物理寄存器号、数据、旁路类型）、目的重命名信息、功能单元字段；
+- `XIU_MUL_t`、`XIU_LSU_t`：分别携带乘法两源和访存 `op/be_n/addr/data/Rs2`；
+- `WBU_t`：`prd`、`old_wd`、`wdata`；
+- `XIU_OUT_t`：分支 flush 有效位、目标 PC。
+
+#### 2.2.3 ISA.svh
+
+实现个人赛所需 LA32R 子集：`ADD.W/SUB.W/SLT/AND/OR/XOR/SLL.W/MUL.W`、`SLLI.W/SRLI.W`、`ADDI.W/ANDI/ORI`、`LD.B/LD.W/ST.B/ST.W`、`CPUCFG`、`LU12I.W/PCADDU12I`、`B/BL/JIRL/BEQ/BNE`。
+
+- `inst_compress()`：把 32 位原始指令压缩为 29 位 `inst_t`；寄存器类指令保留 `Cate|Op|dc7|rs2|rs1|rd` 或立即数形式，跳转/分支使用打包目标字段；
+- `inst_pre_decode()`：提取寄存器号并预测 `NPC`。默认顺序执行；`B/BL` 直接预测目标；`BNE` 预测跳转；`BEQ/JIRL` 预测顺序；
+- `inst_op_decode()`：生成源类型、功能单元、子操作和立即数。`BNE` 以 `BjuBeq` 表达“预测跳转、相等时纠正到 `PC+4`”的语义，因此其立即数为顺序 PC 而非目标偏移。
 
 ### 2.3 前端
 
 #### 2.3.1 IFU
 
-`IFU` 负责取指、预测 PC 和指令缓存。当前设计中，`ICache` 实现为两行缓存、每行 32 条指令的直接映射指缓存。
+接口：
 
-每一周期，其会按预测 PC 进行取指，并比对`tag`和`top`字段判断命中，命中时其会将被压缩到 29 位的指令译码后发向 `ISU` 。
+| 方向   | 信号                                  | 说明                             |
+| ------ | ------------------------------------- | -------------------------------- |
+| in     | `clk/rst`                             | 时钟/复位                        |
+| in     | `XIU_OUT_valid/data`                  | 分支 flush（目标 PC 与 counter） |
+| out/in | `IFU_LSU_*` / `LSU_IFU_*`             | 指令缓存 refill 请求与响应       |
+| out    | `IFU_RRU_valid/data`、`RRU_IFU_ready` | 预译码指令送入 RRU               |
+| out    | `ifu_reg/skd_valid/data`              | Konata 观察                      |
 
-未命中时通过 `LSU` 向 BaseRAM/ExtRAM 发出取指请求，并将接收到的的指令压缩后填回。
+逻辑：
 
-分支重定向由 `ISU` 发出，`IFU` 收到后会切换到新 PC，并冲刷掉`IFU -> ISU` 中缓存的指令。
+- 两行指令缓存，每行 32 条指令；PC 被切分为 `top/tag/idx/off`，命中时输出 `inst_pre_decode()` 结果并推进 PCU；
+- 未命中进入 `FILLING`，通过 LSU 逐字请求 32 条指令，压缩后写入缓存行；`rsp_off` 回绕时用 `rsp_end` 防止最后一拍用旧数据重写 word 0；
+- 收到 flush 后 PCU 直接采用 `flush_PC`/`Commit.cntr`，并清空 IFU 到 RRU 的两项 elastic buffer；
+- IFU 与 RRU 之间是 reg + skid 两项缓冲，`reg` 属于 IFU 阶段，`skid` 作为背压槽。
 
-#### 2.3.2 ISU
+#### 2.3.2 RRU
 
-`ISU` 负责译码后的操作数准备、依赖检查和发射仲裁。
+接口：
 
-它根据 `WBU` 的写回维护寄存器文件 `reg_GPR`，并使用 `ISU_GPR_state` 和 `WBU_GPR_state` 两套状态位做 `RAW`/`WAW` 依赖判定；
+| 方向 | 信号                                         | 说明                |
+| ---- | -------------------------------------------- | ------------------- |
+| in   | `clk/rst`                                    | 时钟/复位           |
+| in   | `IFU_RRU_valid/data`，out `RRU_IFU_ready`    | 接收 IFU 预译码指令 |
+| in   | `XIU_OUT_valid/data`                         | 分支 flush          |
+| in   | `ALU/MUL/LSU_WBU_valid/data`，out 对应 ready | 三路写回输入        |
+| out  | `RRU_IXU_valid/data`，in `IXU_RRU_ready`     | 发射槽到 XIU        |
+| out  | `RFU_LSU_valid/data`，in `LSU_RFU_ready`     | store fast path     |
+| out  | `rau/rfu/bpu/wbu_reg/skd_*`                  | Konata 观察         |
+| out  | `wbu_done_valid/data`                        | SIMU 退休 commit    |
 
-同时， `WBU` 的结果可以直接旁路到当前指令中，减少不必要停顿。
+内部逻辑按 RAU、RFU、BPU、WBU 四部分：
 
-### 2.4 中端
+**RAU（重命名）**
 
-#### 2.4.1 ALU
+- `RAT[32]` 保存架构到物理寄存器映射；16 项自由寄存器 FIFO（`FLT`）；
+- 每个非 `rd=0` 指令从 FIFO 头分配 `prd`，把 `old_wd` 随指令携带；退休时把 `old_wd` 归还 FIFO 尾；
+- 初始化态把 `RAT[i]=i`，并把物理 32..47 装入自由表。
 
-`ALU` 实现加减、比较、逻辑和移位运算；同时也负责 `B/BL/JIRL` 指令的链接写回。
+**RFU（寄存器读）**
+
+- `PRF[48]` 保存物理寄存器数据；`RFU_state`/`WBU_state` 双位状态机表示物理寄存器是否“忙”；
+- 源寄存器就绪判定为 `prs==0` 或 `RFU_state==WBU_state`；WBU 退休头可直接旁路到当前源；
+- 立即数按 `src1_type/src2_type` 生成（寄存器、PC、低位符号扩展立即数、高位立即数）；
+- 非就绪源记录 `old_Fu` 旁路来源，交给 BPU 在后续周期从对应写回总线捕获。
+
+**BPU（旁路捕获与发射槽）**
+
+- `reg_BPU_IXU`/`skd_BPU_IXU` 构成发射槽；`RRU_IXU` 组合输出给 XIU，XIU 同拍消费；
+- 每次缓冲搬移都对 `Rs1/Rs2` 施加 WBU 头旁路和 ALU/MUL/LSU 三条写回总线的 Fu 旁路，使操作数就绪后无需额外等待。
+
+**WBU（写回缓冲与退休）**
+
+- 三路写回按 `LSU > MUL > ALU` 优先级汇入 reg + skid 两项缓冲；
+- 退休时写入 `PRF[prd]`、翻转 `WBU_state[prd]`，并把 `old_wd` 归还自由表；`wbu_done` 即退休握手。
+
+**flush 回滚**
+
+- 收到注册后的 flush 广播后，状态机依次经过 `RAU_SKD -> RAU_REG -> RFU_SKD -> RFU_REG -> BPU_SKD -> BPU_REG`，按从新到旧顺序撤销各缓冲项：`RAT[ard]` 恢复为 `old_wd`、`prd` 归还自由表、`RFU_state/owner` 恢复；
+- IFU 缓冲已由 IFU 在 flush 拍清空；WBU 缓冲中的老结果不撤销，回到 WORKING 后继续退休。
+
+**store fast path**
+
+- 当 RAU 当前项是零偏移 store、地址已就绪，且 RFU/BPU 槽中没有更老的 load 或分支时，直接把指令从 RFU 送到 LSU，不占 BPU 发射槽；
+- 这样 ALU/MUL 工作可以在 store 排队期间继续发射；store 写数据仍可能未就绪，由 LSU 自己的写回旁路捕获。
+
+### 2.4 执行
+
+#### 2.4.1 XIU
+
+接口：
+
+| 方向 | 信号                                      | 说明                 |
+| ---- | ----------------------------------------- | -------------------- |
+| in   | `RRU_IXU_valid/data`，out `IXU_RRU_ready` | BPU 发射槽输入       |
+| out  | `XIU_WBU_valid/data`，in `WBU_XIU_ready`  | ALU/BJU 结果         |
+| out  | `XIU_MUL_valid/data`，in `MUL_XIU_ready`  | 乘法请求             |
+| out  | `XIU_LSU_valid/data`，in `LSU_XIU_ready`  | 访存请求             |
+| out  | `XIU_OUT_valid/data`                      | 注册一拍的分支 flush |
+| out  | `xiu_wbu_reg/skd_*`                       | Konata 观察          |
+
+逻辑：
+
+- 发射条件：操作数就绪（LSU 只要求地址源就绪，写数据允许随后旁路）、对应功能单元 ready、且没有注册中的 flush；
+- ALU 实现加/减/有符号比较/与/或/异或/逻辑左移/逻辑右移；
+- BJU 处理：`B/BL` 不产生 flush（IFU 已预测目标），`JIRL` 恒 flush 到 `rs1 + imm`，`BEQ` 相等时 flush 到目标，`BNE` 相等时 flush 到 `PC+4`（因为 `BNE` 被预测跳转）；
+- ALU/BJU 结果进入 reg + skid 两项 WBU 输出缓冲；BJU 的链接值为 `PC+4`；
+- flush payload（`flush_q` + `flush_data_q`）单独注册一拍，避免组合环路，同时保证只冲刷已经发射的 BJU 之后的指令。
 
 #### 2.4.2 MUL
 
-`MUL` 使用两个内部寄存器阶段 `s0` 和 `s1` ，和 `ISU -> MUL` 的 `SKD` 构成三周期流水。
+接口：
 
-输入在 `s0` 捕获入 `DSP` 中，乘积在 `s1` 输出到 `WBU`。
+| 方向 | 信号                                      | 说明           |
+| ---- | ----------------------------------------- | -------------- |
+| in   | `MUL_XIU_valid/data`，out `XIU_MUL_ready` | 乘法请求       |
+| out  | `MUL_WBU_valid/data`，in `WBU_MUL_ready`  | 结果到 RRU WBU |
+| out  | `mul_s0/s1/s2_*`                          | Konata 观察    |
+
+逻辑：
+
+- 两级寄存器流水：`s0` 捕获请求，`s1` 捕获乘积低 32 位；
+- 用 18/14 位分解：`pp0 = a[17:0]*b[17:0]`，`pp1 = a[13:0]*b[31:18]`，`pp2 = a[31:18]*b[13:0]`，`prod = {pp0[31:18]+pp1[13:0]+pp2[13:0], pp0[17:0]}`；
+- `s1` 被下游阻塞时 `s0` 也停止接收，反压回 XIU。
 
 #### 2.4.3 LSU
 
-`LSU` 负责将指令执行时对内存的读写请求 路由到 BaseRAM、ExtRAM 和 UART 三个目标端中。它根据地址域决定请求发往哪个子模块，并维护读响应和写完成的流转；
+接口：
 
-BaseRAM、ExtRAM 的控制器彼此独立，UART 则通过异步收发器实现。
+| 方向      | 信号                                      | 说明             |
+| --------- | ----------------------------------------- | ---------------- |
+| in        | `IFU_LSU_valid/data`，out `LSU_IFU_ready` | IFU refill 请求  |
+| out       | `LSU_IFU_valid/data`，in `IFU_LSU_ready`  | IFU refill 响应  |
+| in        | `XIU_LSU_valid/data`，out `LSU_XIU_ready` | 发射槽访存请求   |
+| in        | `RFU_LSU_valid/data`，out `LSU_RFU_ready` | store fast path  |
+| out       | `LSU_WBU_valid/data`，in `WBU_LSU_ready`  | 读响应           |
+| in        | `ALU/MUL_WBU_valid/data`                  | store 写数据旁路 |
+| inout/out | BaseRAM/ExtRAM 引脚、`txd/rxd`            | 物理接口         |
+| out       | `lsu_req_valid/data`、trace/commit        | Konata/SIMU 观察 |
 
-UART 只实现了当前软件需要的 16550 风格子集，主要覆盖 `+0` 数据口、`+3` 控制口和 `+5` 状态口。
+逻辑：
 
-### 访存
+- 按 `addr[24:22]` 路由：BaseRAM=000、ExtRAM=001、UART=111；IFU 只用 bit22 区分 Base/Ext；
+- 统一请求槽 `reg_xiu_req` 捕获 XIU 或 fast-path 请求；store 写数据未就绪时可进入两项目 pend 队列，把槽让给更年轻的 load；
+- 对槽、pend 队列、fast 槽中的 store 持续用 ALU/MUL/LSU 写回总线重解析 `Rs2`，就绪后才向目标控制器转发；
+- BaseRAM、ExtRAM、UART 各自拥有独立控制器状态机，可同时工作；
+- 响应合并：IFU 响应经 BSE>EXT 优先级进入两项缓冲；WBU 响应用一拍 phase 寄存器在 BSE 与“EXT/UART 侧”之间轮换，缩短跨芯片组合路径；
+- EXT 命中响应（`CACHE_LSU`）和 SRAM 响应（`CACHE_MEM`）分开呈现，避免在 LSU 内再组合 2:1 选择。
 
-#### 2.5.2 BSE/EXT
+#### 2.4.4 RAM
 
-`BSE` 和 `EXT` 是两个独立的三状态 SRAM 控制器，分别控制 BaseRAM 和 ExtRAM 的读写。
+共享异步 SRAM 控制器，BSE/EXT 各实例化一份：
 
-它们接受 `IFU` 和 `ISU` 的请求，请求进入后会控制器会从 `idle` 阶段切换到 `work` 阶段，
-写操作则在访存周期结束后回到 `idle` 阶段，读操作在 SRAM 返回后进入 `send` 阶段，送回 `ISU` 或 `WBU` 后再回到 `idle` 阶段。
+- 工作周期 `RAM_CYC = ceil(CLK_FREQ/RAM_FREQ)`，当前配置为 3 拍；`req_busy` 提前一拍登记，使 SRAM 控制寄存器（CE/OE/WE/BE/地址/写数据）的使能不依赖周期比较；
+- IFU refill 请求停靠在一项寄存器；XIU 请求在控制器忙/IFU 停靠期间进入两项目 hold 缓冲，空闲时直通；
+- 读数据经 IOB 寄存器采样，字节移位与符号扩展在响应 FIFO 出口统一完成；读响应进入 4 项移位 FIFO，按请求顺序返回；
+- 写完成在 SRAM 工作周期结束（`req_end`）报告 `trace_store_done`，读完成以 WBU 收到响应为准；
+- 支持取消尚未开始的读请求：命中 EXT cache 时，hold 中的请求被标记 drop 并生成占位响应保持顺序；已在 SRAM 周期中的请求由 EXT cache 侧抑制响应。
 
-### 2.6 后端
+#### 2.4.5 BSE / EXT / EXT_CACHE
 
-#### 2.6.1 WBU
+**BSE**
 
-`WBU` 是体系结构提交点，按 `LSU > MUL > ALU` 的优先级汇合结果，再回送 `ISU` 完成寄存器写回。
+`BSE` 是 `RAM` 的薄封装，固定连接 BaseRAM 引脚，向 LSU 暴露 IFU/XIU 两套请求与响应以及 SIMU trace。
 
-这样做的核心作用是把所有寄存器类结果统一到一个完成位置，便于提交语义和旁路语义保持一致。
+**EXT**
+
+`EXT` 由 `EXT_CACHE` 与另一个 `RAM` 组成；cache 到 RAM 的请求/响应/取消握手都在模块内部，LSU 只看到 cache 请求口和拆分的两条响应流。
+
+**EXT_CACHE**
+
+- 16 KiB、4096 词、直接映射、词粒度 cache；`index = {addr[16], addr[12:2]}`，`tag = {addr[24:17], addr[15:13]}`，index/tag 是 `addr[24:2]` 的置换；
+- 数据与 tag/valid 使用 BRAM，查找为同步一拍读；
+- 所有 load 都先无 tag 依赖地转发给 SRAM，一拍后由查找结果决定：miss 用 SRAM 响应，hit 用 cache 数据并把投机 SRAM 请求撤回/抑制；
+- store 写穿且不写分配：所有 store 直接使对应 index 缓存行失效，不更新 cache 数据；延迟一拍的 store 别名检查会取消同 index 的在途 refill；
+- hit 结果进入 4 项 FIFO，SRAM 响应与 hit 响应互斥呈现；`CACHE_LSU_ready` 由 `RAM_CACHE_ready`、hit 容量和 pend 容量共同门控。
+
+#### 2.4.6 URT / async
+
+接口：
+
+| 方向 | 信号                                      | 说明      |
+| ---- | ----------------------------------------- | --------- |
+| in   | `XIU_URT_valid/data`，out `URT_XIU_ready` | 访存请求  |
+| out  | `URT_XIU_valid/data`，in `XIU_URT_ready`  | 读响应    |
+| out  | `txd`，in `rxd`                           | 串行引脚  |
+| out  | `trace_*`                                 | SIMU 观察 |
+
+逻辑：
+
+- 16550 风格子集：`+0` DATA（DLL 写）、`+1` DLH（忽略）、`+2` FCR（忽略）、`+3` LCR、`+4` MCR（忽略）、`+5` STATUS；
+- `dlab = lcr[7]`；写 `0x03` 到 LCR 后 `tx_en` 置位，DATA 写才开始发送；
+- 发送端有单字节 `tx_pend`，在异步发送器空闲时加载并启动；`STATUS[5]` 表示 TX 空闲且无待发字节；
+- 接收端在 `rx_dready` 上升沿捕获字节并置 `rx_ready`，读 DATA 返回符号扩展字节并清除 `rx_ready`；
+- 一次只处理一个请求：读请求先锁存响应，再经一拍响应状态呈现给 LSU。
+
+`async.v` 提供 `async_transmitter`（8 数据位、2 停止位）和 `async_receiver`（8 倍过采样、1 停止位）；`SIMU` 下每个 bit 一拍，只验证寄存器/协议路径。
+
+### 2.5 顶层
+
+#### 2.5.1 CPU
+
+`CPU` 是板级 SoC 唯一核心实例，连接 `IFU/RRU/XIU/MUL/LSU`，并把 SRAM 引脚、UART 引脚透传到板级：
+
+- BaseRAM/ExtRAM 数据总线为三态，地址/字节使能/CE/OE/WE 由内部控制器驱动；
+- `SIMU` 下输出 `commit_valid_bse/ext/urt/nul/wbu`、`konata_lanes[32]`、`konata_flush_valid/cntr`；
+- Konata lane 映射：IFU/RAU/RFU/BPU/XIU 的 reg+skid、ALU WBU、MUL s0/s1/s2、LSU 请求槽、BSE/EXT/URT 请求与响应、RRU WBU reg+skid。
+
+#### 2.5.2 thinpad_top
+
+板级唯一顶层：
+
+- `SIMU`/`SIMULATION` 下直接使用 50 MHz 时钟和复位按键；
+- 非仿真下实例化 `clk_boost` MMCM 生成高频时钟，`locked` 经一拍复位寄存器产生内核复位；
+- 端口只包含时钟/复位、BaseRAM/ExtRAM 和 UART，`SIMU` 下只增加 debug/commit/Konata 线网。
 
 ## 3. 基础设施
 
-### 3.1 基础设施简介
+### 3.1 asm
 
-如仓库所示，本项目的基础设施分成三部分：功能正确，性能优化和板前约束。
+`asm/` 提供 supervisor 内核、四个 workload（stream/matrix/mixed/crypto）的汇编、数据生成脚本和 UART 脚本；`asm/supervisor/kernel` 是当前主要软件入口。
 
-### 3.2 功能正确性
+### 3.2 emu / sim
 
-#### 3.2.1 asm
+- `emu/` 是指令步进参考仿真器，按 commit 输出参考流；
+- `sim/` 是 Verilator RTL 回归环境，支持裸机 smoke、supervisor workload、commit difftest 和 Konata 日志；
+- `sim/compare_commit.py` 以 `cntr` 窗口比对 RTL 与 emu 的 commit 流。
 
-`asm/` 提供系统软件、工作负载和生成脚本。`asm/supervisor/kernel` 是当前主要的软件入口，负责启动、UART 交互和测试调度；`asm/supervisor/utility` 则生成 stream、matrix、mixed 和 crypto 所需的数据镜像。
+### 3.3 Konata
 
-#### 3.2.2 emu/sim
+`sim/KonataTrace.sv` 采样 CPU 暴露的 23 个有效 lane，输出 Kanata v4 日志；默认每 200000 周期采样 200 周期。
 
-`emu/` 是指令步进级的参考仿真器，按 commit 级别输出功能正确性结果，其的主要功能是验证 `asm/` 汇编的正确性
+#### 3.3.1 `Stream`主循环
 
-`sim/` 则是 RTL 级回归环境，支持直接内存烟雾测试、supervisor workload 和 commit difftest。
+![`Stream`主循环](./streamFinal.png)
 
-两边共用统一的 commit 格式，`sim/compare_commit.py` 可以按 `cntr` 做窗口内比对。这样既能快速定位功能错误，也能把 RTL 和参考模型的分歧限定在很小的范围内。
+#### 3.3.2 `Matrix`主循环
 
-### 3.3 性能优化
+![`Matrix`主循环](./matrixFinal.png)
 
-#### 3.3.1 Konata
+#### 3.3.3 `Crypto`主循环
 
-`sim/` 下的 Konata 轨迹是当前最重要的性能分析工具。`sim/KonataTrace.sv` 会采样 CPU 暴露的各个 lane，把指令的逐周期执行过程转成 Kanata v4 日志，以此来通过指令执行的可视化，从而进行快速迭代优化。
+![`Crypto`主循环](./cryptoFinal.png)
 
-### 3.4 板前约束
+### 3.4 vivado_cannot
 
-#### 3.4.1 vivado_cannot
+`src/vivado_cannot/` 提供子模块综合/实现实验脚本；标准流程仍使用 `run_vivado/` 下的工程创建、实现、比特流、HDL lint 与时序检查。
 
-`src/vivado_cannot/` 中包含了用于驱动 `flow` 的各个脚本。
+## 4. 验证记录与
 
-`implement_fpga.tcl` 以某个模块直接作为 top 做实现，适合看子模块时序；
+### 4.1 验证记录
 
-`implement_wrapper.tcl` 会自动生成打一拍的 wrapper，适合测模块边界；
+本次逐模块核对使用以下回归：
 
-`build_vivado.sh` 则把 IP 生成、工程创建、实现和比特流生成串起来，从而在等待远端 `CI` 流程之前得到时序结果和报告。
+```bash
+make -C sim lint
+make -C sim isa-decode-audit
+make -C sim uart
+make -C sim fib
+make -C sim supervisor-stream
+make -C sim supervisor-mixed
+make -C sim supervisor-matrix
+make -C sim supervisor-crypto
+```
 
-## 4. 可提升项
+结果：
 
-### 4.1 LSU访存
+- `lint` 通过（仅保留既有 `ALWCOMBORDER`、`PROCASSINIT`、LSU/EXT ready 路径 `UNOPTFLAT` 告警）；
+- `isa-decode-audit` 全 0 错误，穷举了立即数、移位量、JIRL/BEQ/BNE 编码与跨边界目标重建；
+- `uart`（LSU BaseRAM/ExtRAM/UART smoke）通过；
+- fib 与四项 supervisor workload 全部通过；
+- fib 的 RTL/emu commit difftest 通过（51 条 commit，window=32）。
 
-![`Matrix`主循环](./Matrix1.png)
-
-当前的RAM状态机在三拍的访存之外额外有`send`拍，从而读请求的利用率只有`75%`；这主要影响了 `Matrix` 的连续访存请求，让其极为缓慢。
-
-### 4.2 EXT Dcache
-
-即使让读请求能够做到3拍返回，`Matrix`的瓶颈仍然在访存上，如果能在`EXT`模块中添加`DCache`减少访存瓶颈、甚至让排队的请求提前检查命中，则又能大幅提升`Matrix`的执行时间
-
-### 4.3 提前发射和旁路
-
-![`Crypto`主循环](./Crypto2.png)
-
-当前设计已经有 WBU 到 ISU 的回送旁路，但前端和发射仍偏保守。例如`Crypto`测试中有连续的同寄存器读改操作，如果能够放款发射条件，允许在执行单元中完成旁路读的话则能加速此类测试。
-
-![`Stream`填充循环](./Stream1.png)
-
-同样，`Stream`测试中的读内存后立刻写也存在着可旁路性。
-
-### 4.4 多发射
-
-![`Crypto`填充循环](./Crypto1.png)
-
-即使上述优化全部实现，单周期本身的`IPC <= 1`仍然是高级优化的瓶颈，如果添加多发射、寄存器重命名等功能，则能突破`1`的限制达到更高的`IPC`。

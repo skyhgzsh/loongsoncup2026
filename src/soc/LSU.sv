@@ -415,6 +415,9 @@ module LSU (
             reg_fast_data      <= fast_asm;
             reg_fast_data.Rs2  <= fast_rs2_byp;
             reg_fast_data.data <= fast_rs2_byp.rdata;
+`ifdef SIMU
+            reg_fast_data.Commit.data <= fast_rs2_byp.rdata;
+`endif
         end
     end
 
@@ -446,6 +449,11 @@ module LSU (
                 if (reg_pend_valid[i] && reg_pend_data[i].Rs2.byp != BypRdy) begin
                     pend_res[i] = lsu_rs2_bypass(reg_pend_data[i].Rs2);
                     reg_pend_data[i].Rs2 <= pend_res[i];
+`ifdef SIMU
+                    if (pend_res[i].byp == BypRdy) begin
+                        reg_pend_data[i].Commit.data <= pend_res[i].rdata;
+                    end
+`endif
                 end
             end
 
@@ -456,6 +464,11 @@ module LSU (
                 reg_xiu_req_data.Rs2.byp != BypRdy) begin
                 reg_xiu_req_data.Rs2.byp <= slot_resolved.byp;
                 reg_xiu_req_data.data    <= slot_resolved.rdata;
+`ifdef SIMU
+                if (slot_resolved.byp == BypRdy) begin
+                    reg_xiu_req_data.Commit.data <= slot_resolved.rdata;
+                end
+`endif
                 reg_store_ready          <= (slot_resolved.byp == BypRdy);
             end
 
@@ -475,6 +488,9 @@ module LSU (
                     reg_xiu_fast      <= reg_fast_valid;
                     reg_xiu_req_data.Rs2 <= rs2_byp;
                     reg_xiu_req_data.data <= rs2_byp.rdata;
+`ifdef SIMU
+                    reg_xiu_req_data.Commit.data <= rs2_byp.rdata;
+`endif
                     reg_store_ready <= !lsu_eff_data.op[2] || rs2_byp.byp == BypRdy;
                 end
                 else if (pend_drain) begin
@@ -482,6 +498,9 @@ module LSU (
                     reg_xiu_req_data  <= reg_pend_data[0];
                     reg_xiu_req_data.Rs2  <= reg_pend_data[0].Rs2;
                     reg_xiu_req_data.data <= reg_pend_data[0].Rs2.rdata;
+`ifdef SIMU
+                    reg_xiu_req_data.Commit.data <= reg_pend_data[0].Rs2.rdata;
+`endif
                     reg_xiu_is_base   <= reg_pend_is_base[0];
                     reg_xiu_is_ext    <= reg_pend_is_ext[0];
                     reg_xiu_is_uart   <= reg_pend_is_uart[0];
@@ -514,6 +533,11 @@ module LSU (
                 slot_out       = reg_xiu_req_data;
                 slot_out.Rs2   = slot_resolved;
                 slot_out.data  = slot_resolved.rdata;
+`ifdef SIMU
+                if (slot_resolved.byp == BypRdy) begin
+                    slot_out.Commit.data = slot_resolved.rdata;
+                end
+`endif
 
                 if (lsu_eff_valid || !pend_drain) begin
                     // No drain this edge: entries keep their places.
