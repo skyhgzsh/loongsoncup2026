@@ -8,13 +8,13 @@ AR      := $(GCCPREFIX)ar
 OBJCOPY := $(GCCPREFIX)objcopy
 OBJDUMP := $(GCCPREFIX)objdump
 
-SRC   := $(wildcard *.s)
-BINS  := $(patsubst %.s, %.bin, $(SRC))
+SRC   := $(wildcard *.S)
+BINS  := $(patsubst %.S, %.bin, $(SRC))
 
 all: $(BINS)
 
 %.bin: %.elf
 	$(OBJCOPY) -j .text -O binary $^ $@
 
-%.elf: %.s
+%.elf: %.S
 	$(CC) $(FLAGS) -Ttext 0x1c100000 -o $@ $^
