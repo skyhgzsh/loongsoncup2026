@@ -57,7 +57,7 @@ package CFG;
 `ifdef FREQ
     localparam int CLK_FREQ = `FREQ;
 `else
-    localparam int CLK_FREQ = 179_600_000;
+    localparam int CLK_FREQ = 188_000_000;
 `endif
 
     // SRAM controller target frequency.
