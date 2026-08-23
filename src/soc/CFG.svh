@@ -61,7 +61,7 @@ package CFG;
     // The isolated build script (build_thinpad_fpga.sh) always overrides this
     // with `FREQ; the standard run_vivado flow does not, so a stale value
     // here silently skews the UART baud divider and RAM cycle count.
-    localparam int CLK_FREQ = 184_000_000;
+    localparam int CLK_FREQ = 175_000_000;
 `endif
 
     // SRAM controller target frequency.
