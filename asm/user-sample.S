@@ -3,13 +3,11 @@
 #   loongarch32r-linux-gnusf-gcc -nostdlib -Ttext 0x1c300000 user-sample.s -o user-sample.elf
 #   loongarch32r-linux-gnusf-objcopy -O binary user-sample.elf user-sample.bin
 
-	.section .text
+    .text
+    .global _start
     .p2align 2
 
-    /*  Simple test program
-     *  Write integer 1 to register a0
-     */
-UTEST_SIMPLE:
+_start:
     lu12i.w        a0, 0x1c200 // src start
     lu12i.w        a1, 0x1c400 // src end
     lu12i.w        a2, 0x1c400 // dst start
