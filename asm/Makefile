@@ -17,4 +17,4 @@ all: $(BINS)
 	$(OBJCOPY) -j .text -O binary $^ $@
 
 %.elf: %.s
-	$(CC) $(FLAGS) -Ttext 0x1c300000 -o $@ $^
+	$(CC) $(FLAGS) -Ttext 0x1c100000 -o $@ $^

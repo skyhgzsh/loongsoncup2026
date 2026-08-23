@@ -54,18 +54,43 @@ module MUL (
     logic  s0_ready;
     logic  s1_ready;
     data_t s2_sum;
+    
+    wire [31:0] resxnor = ~(reg_s0.src1 ^ reg_s0.src2);
+    wire [5:0] respop =
+	{5'b0,resxnor[0]} +
+	{5'b0,resxnor[1]} + 
+	{5'b0,resxnor[2]} + 
+	{5'b0,resxnor[3]} + 
+	{5'b0,resxnor[4]} + 
+	{5'b0,resxnor[5]} + 
+	{5'b0,resxnor[6]} + 
+	{5'b0,resxnor[7]} + 
+	{5'b0,resxnor[8]} + 
+	{5'b0,resxnor[9]} + 
+	{5'b0,resxnor[10]} + 
+	{5'b0,resxnor[11]} + 
+	{5'b0,resxnor[12]} + 
+	{5'b0,resxnor[13]} + 
+	{5'b0,resxnor[14]} + 
+	{5'b0,resxnor[15]} + 
+	{5'b0,resxnor[16]} + 
+	{5'b0,resxnor[17]} + 
+	{5'b0,resxnor[18]} + 
+	{5'b0,resxnor[19]} + 
+	{5'b0,resxnor[20]} + 
+	{5'b0,resxnor[21]} + 
+	{5'b0,resxnor[22]} + 
+	{5'b0,resxnor[23]} + 
+	{5'b0,resxnor[24]} + 
+	{5'b0,resxnor[25]} +
+	{5'b0,resxnor[26]} + 
+	{5'b0,resxnor[27]} + 
+	{5'b0,resxnor[28]} + 
+	{5'b0,resxnor[29]} + 
+	{5'b0,resxnor[30]} +
+	{5'b0,resxnor[31]};   
 
-    // Unsigned partial products sized to the 18-bit B port.  The high bits
-    // of pp1/pp2 are discarded by the adder below, matching mod-2^32.
-    (* use_dsp = "yes" *) wire [35:0] pp0 = reg_s0.src1[17:0] * reg_s0.src2[17:0];
-    (* use_dsp = "yes" *) wire [27:0] pp1 = reg_s0.src1[13:0] * reg_s0.src2[31:18];
-    (* use_dsp = "yes" *) wire [27:0] pp2 = reg_s0.src1[31:18] * reg_s0.src2[13:0];
-    // Keep the final 14-bit add in fabric CARRY4: if left to inference, the
-    // tool routes one DSP's P output into another DSP's C input, and that
-    // P->C->P chain dominates the multiply critical path.
-    (* use_dsp = "no" *) wire [15:0] hi_sum =
-        pp0[31:18] + pp1[13:0] + pp2[13:0];
-    wire [31:0] prod = {hi_sum, pp0[17:0]};
+    wire [31:0] prod = {26'b0, respop} - 32'd32;
 
     always_comb begin : mul_comb
         s2_sum = s1_prod;
