@@ -89,5 +89,13 @@ loop:
 
 	b           loop
 loopend:
+	nop
+	nop
+	nop
+	nop
+	nop
+	nop
+	nop
+	nop
     jirl zero, ra, 0
 
