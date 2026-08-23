@@ -41,28 +41,19 @@
     .p2align 2
 
 _start:
-    lu12i.w        a0, 0x1c200 // src start
-    lu12i.w        a1, 0x1c400 // src end
-    lu12i.w        a2, 0x1c400 // dst start
-loop:
-	beq a0, a1, loopend
+	lu12i.w        a3, 0x1c500 // table
 
-	ld.w        t0,a0,0x00
-    ld.w        t1,a0,0x04
-	addi.w      a0,a0,0x08
+	lu12i.w        a4, 0x0 // 0 ~ 65535
+	lu12i.w        a5, 0x00010 // 65536
 
-	xor         t0,t1,t0
-	srli.w      t1,t0,16
+pre:
+	beq            a4, a5, end_pre
+	lu12i.w        a6, 0x0 // 0 ~ 65535
+	andi           a7, 
 
-	and         t2,t0,t1
-	xor         t3,t0,t1
-	slli.w      t2,t2,1
+end_pre:
 
-	st.w        s0,a2,0x00
-	addi.w      a2,a2,0x04
-
-	b           loop
-loopend:
+end_ret:
 	nop
 	nop
 	nop
