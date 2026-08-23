@@ -89,5 +89,5 @@ loop:
 
 	b           loop
 loopend:
-    jirl $zero, $ra, 0
+    jirl zero, ra, 0
 
