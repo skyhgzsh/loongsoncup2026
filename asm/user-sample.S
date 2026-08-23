@@ -81,7 +81,7 @@ loop:
 
 	xor            a5, a3, a4
 	srli.w         a3, a5, 16
-	andi           a4, a5, a7
+	and            a4, a5, a7
 	add.w          a3, a3, s0
 	add.w          a4, a4, s0
 	ld.b           a3, a3, 0x0
