@@ -89,13 +89,8 @@ loop:
 
 	b           loop
 loopend:
-	nop
-	nop
-	nop
-	nop
-	nop
-	nop
-	nop
-	nop
+	lu12i.w        t0, 0x1f000
+	ori            t1, zero, 0x7
+	st.b           t1, t0, 0
     jirl zero, ra, 0
 
