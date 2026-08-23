@@ -90,7 +90,7 @@ module MUL (
 	{5'b0,resxnor[30]} +
 	{5'b0,resxnor[31]};   
 
-    wire [31:0] prod = {26'b0, respop} - 32'd32;
+    wire [31:0] prod = {25'b0, respop, 1'b0} - 32'd32;
 
     always_comb begin : mul_comb
         s2_sum = s1_prod;
