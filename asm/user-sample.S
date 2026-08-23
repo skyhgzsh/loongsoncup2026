@@ -49,43 +49,17 @@ loop:
 
 	ld.w        t0,a0,0x00
     ld.w        t1,a0,0x04
-    ld.w        t2,a0,0x08
-    ld.w        t3,a0,0x0c
-    ld.w        t4,a0,0x10
-    ld.w        t5,a0,0x14
-    ld.w        t6,a0,0x18
-    ld.w        t7,a0,0x1c
-	addi.w      a0,a0,0x20
+	addi.w      a0,a0,0x08
 
-	mul.w         s0,t0,t1
-	mul.w         s1,t2,t3
-	mul.w         s2,t4,t5
-	mul.w         s3,t6,t7
+	xor         t0,t1,t0
+	srli.w      t1,t0,16
+
+	and         t2,t0,t1
+	xor         t3,t0,t1
+	slli.w      t2,t2,1
+
 	st.w        s0,a2,0x00
-    st.w        s1,a2,0x04
-    st.w        s2,a2,0x08
-    st.w        s3,a2,0x0c
-	addi.w      a2,a2,0x10
-
-	ld.w        t0,a0,0x00
-    ld.w        t1,a0,0x04
-    ld.w        t2,a0,0x08
-    ld.w        t3,a0,0x0c
-    ld.w        t4,a0,0x10
-    ld.w        t5,a0,0x14
-    ld.w        t6,a0,0x18
-    ld.w        t7,a0,0x1c
-	addi.w      a0,a0,0x20
-
-	mul.w         s0,t0,t1
-	mul.w         s1,t2,t3
-	mul.w         s2,t4,t5
-	mul.w         s3,t6,t7
-	st.w        s0,a2,0x00
-    st.w        s1,a2,0x04
-    st.w        s2,a2,0x08
-    st.w        s3,a2,0x0c
-	addi.w      a2,a2,0x10
+	addi.w      a2,a2,0x04
 
 	b           loop
 loopend:
