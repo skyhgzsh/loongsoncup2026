@@ -41,26 +41,59 @@
     .p2align 2
 
 _start:
-	lu12i.w        a3, 0x1c500 // table
+	lu12i.w        s0, 0x1c500 // table
 
-	lu12i.w        a4, 0x0 // 0 ~ 65535
-	lu12i.w        a5, 0x00010 // 65536
+	lu12i.w        s1, 0x0 // 0 ~ 65535
+	lu12i.w        s2, 0x00010 // 65536
+	ori            s7, zero, 0x10 // bitend
 
 pre:
-	beq            a4, a5, end_pre
-	lu12i.w        a6, 0x0 // 0 ~ 65535
-	andi           a7, 
+	lu12i.w        s3, 0x0 // cnt
+	lu12i.w        s4, 0x0 // bit
 
-end_pre:
+	addi.w         s5, s1, 0 // tar
 
-end_ret:
-	nop
-	nop
-	nop
-	nop
-	nop
-	nop
-	nop
-	nop
+preloop:
+	andi           s6, s5, 1 // tmp
+	add.w          s3, s6, s3
+	srli.w         s5, s5, 1
+	addi.w         s4, s4, 1
+	bne            s4, s7, preloop
+
+	slli.w         s3, s3, 1
+	sub.w          s3, s7, s3
+
+	add.w          s6, s0, s1
+	st.b           s3, s6, 0 
+	
+	bne            s1, s2, pre
+
+	lu12i.w        a0, 0x1c200
+	lu12i.w        a1, 0x1c400
+	lu12i.w        a2, 0x1c400
+	lu12i.w        a7, 0x0000F
+	ori            a7, a7, 0xFFF
+
+loop:
+	ld.w           a3, a0, 0x0
+	ld.w           a4, a0, 0x4
+	addi.w         a0, a0, 0x8
+
+	xor            a5, a3, a4
+	srli.w         a3, a5, 16
+	andi           a4, a5, a7
+	add.w          a3, a3, s0
+	add.w          a4, a4, s0
+	ld.b           a3, a3, 0x0
+	ld.b           a4, a4, 0x0
+	add.w          a5, a3, a4
+	st.w           a5, a2, 0x0
+	addi.w         a2, a2, 0x4
+
+	bne            a0, a1, loop
+
+	lu12i.w        t0, 0x1f000
+	ori            t1, zero, 0x7
+	st.b           t1, t0, 0
     jirl zero, ra, 0
 
